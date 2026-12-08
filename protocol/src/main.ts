@@ -982,7 +982,8 @@ async function refreshContactIndex(force = false) {
   if (
     !force &&
     Date.now() - contactsAt < cachePolicy().contactsRefresh &&
-    contactIndex.size > 0
+    contactIndex.size > 0 &&
+    ![...contactIndex].some(([mid, c]) => mid.startsWith("u") && c.name === mid)
   ) {
     return;
   }
@@ -1009,8 +1010,10 @@ async function refreshContactIndex(force = false) {
         if (!mid) continue;
         const type = String(c.type ?? "");
         const kind = /BOT/i.test(type) ? "bot" : "dm";
+        const prevName = contactIndex.get(mid)?.name;
+        const fresh = contactName(c, mid);
         contactIndex.set(mid, {
-          name: c.displayName || mid,
+          name: fresh === mid && prevName ? prevName : fresh,
           picturePath: c.picturePath ?? null,
           kind,
           muted: !!(c as { notificationDisabled?: boolean })
@@ -1024,7 +1027,7 @@ async function refreshContactIndex(force = false) {
           const c = await client.base.talk.getContact({ mid });
           const type = String(c.type ?? "");
           contactIndex.set(mid, {
-            name: c.displayName || mid,
+            name: contactName(c, mid),
             picturePath: c.picturePath ?? null,
             kind: /BOT/i.test(type) ? "bot" : "dm",
             muted: !!(c as { notificationDisabled?: boolean })
@@ -1036,8 +1039,59 @@ async function refreshContactIndex(force = false) {
       }
     }
   }
+  await fillMissingContactNames(ids);
   contactsAt = Date.now();
   await saveDiskContacts();
+}
+
+/** The name LINE shows for a contact: the nickname we gave them, else theirs. */
+function contactName(
+  c: { displayName?: string; displayNameOverridden?: string } | null | undefined,
+  mid: string,
+): string {
+  const pick = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  return pick(c?.displayNameOverridden) || pick(c?.displayName) || mid;
+}
+
+/**
+ * The old getContacts call returns some people with an empty name. Ask the
+ * newer getContactsV2 for those, and keep any name we already knew rather
+ * than replacing it with the bare mid.
+ */
+async function fillMissingContactNames(ids: string[]) {
+  if (!client) return;
+  const missing = ids.filter((mid) => {
+    const c = contactIndex.get(mid);
+    return !c || !c.name || c.name === mid;
+  });
+  if (!missing.length) return;
+  let found = 0;
+  for (let i = 0; i < missing.length; i += 40) {
+    const slice = missing.slice(i, i + 40);
+    try {
+      const res = await client.base.talk.getContactsV2({ mids: slice });
+      for (const [mid, entry] of Object.entries(res?.contacts ?? {})) {
+        const c = entry?.contact;
+        if (!c) continue;
+        const name = contactName(c, mid);
+        if (name === mid) continue;
+        const prev = contactIndex.get(mid);
+        contactIndex.set(mid, {
+          name,
+          picturePath: c.picturePath || prev?.picturePath || null,
+          kind: prev?.kind ?? (/BOT/i.test(String(c.type ?? "")) ? "bot" : "dm"),
+          muted: prev?.muted ?? false,
+        });
+        found++;
+      }
+    } catch (e) {
+      console.error("[contacts v2]", e instanceof Error ? e.message : e);
+      break;
+    }
+  }
+  console.error(
+    `[contacts] ${missing.length} without a name, ${found} named by getContactsV2`,
+  );
 }
 
 /** File names read from sealed (E2EE) file messages, by message id. */
@@ -1927,7 +1981,7 @@ async function resolveContactInfo(mid: string): Promise<{
     const c = await client.base.talk.getContact({ mid });
     const type = String(c.type ?? "");
     const info = {
-      name: c.displayName || mid,
+      name: contactName(c, mid),
       picturePath: c.picturePath ?? null,
       kind: /BOT/i.test(type) ? "bot" : mid.startsWith("c") ? "group" : "dm",
       muted: !!(c as { notificationDisabled?: boolean }).notificationDisabled,

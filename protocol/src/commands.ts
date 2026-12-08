@@ -388,7 +388,10 @@ export function createCommandService(runtime: CommandRuntime) {
         for (const [mid, info] of contactIndex) {
           const prev = byMid.get(mid);
           if (prev) {
-            prev.name = info.name;
+            // A contact entry without a real name must not hide the one we have.
+            if (info.name && (info.name !== mid || !prev.name)) {
+              prev.name = info.name;
+            }
             prev.kind = info.kind;
             prev.picturePath = info.picturePath;
             prev.muted = !!info.muted;
