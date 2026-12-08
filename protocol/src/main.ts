@@ -1040,6 +1040,30 @@ async function refreshContactIndex(force = false) {
   await saveDiskContacts();
 }
 
+/** File names read from sealed (E2EE) file messages, by message id. */
+const sealedNames = new Map<string, string>();
+
+/** The name of a sealed file message, from its encrypted payload. */
+async function sealedFileName(id: string, raw: unknown): Promise<string | null> {
+  const known = sealedNames.get(id);
+  if (known) return known;
+  const msg = raw as { chunks?: unknown[] } | null;
+  if (!client || !msg?.chunks?.length) return null;
+  try {
+    const data = await client.base.e2ee.decryptE2EEDataMessage(
+      msg as Parameters<typeof client.base.e2ee.decryptE2EEDataMessage>[0],
+    );
+    const name = typeof data?.fileName === "string" ? data.fileName.trim() : "";
+    if (!name) return null;
+    if (sealedNames.size > 2000) sealedNames.clear();
+    sealedNames.set(id, name);
+    return name;
+  } catch (e) {
+    console.error("[file name]", id, e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
 async function summarizeTalkMessage(
   tm: TalkMessage,
   opts: { withMedia?: boolean } = {},
@@ -1199,8 +1223,10 @@ async function summarizeTalkMessage(
       }
     }
   } else if (contentType === "FILE") {
-    text = text || fileName || "[File]";
-    fileName = fileName || text;
+    // With Letter Sealing the name is inside the encrypted payload, not in
+    // the metadata; without this every file showed and saved as "[File]".
+    if (!fileName) fileName = await sealedFileName(id, tm.raw);
+    text = (text && text !== "[File]" ? text : "") || fileName || "[File]";
     if (withMedia) {
       try {
         for await (const ent of Deno.readDir(mediaDir)) {
