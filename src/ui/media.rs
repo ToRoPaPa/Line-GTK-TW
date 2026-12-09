@@ -614,6 +614,41 @@ pub(super) fn append_gpu_video_viewer(body: &gtk::Box, path: &str) {
     offload.add_css_class("line-media-viewer-video");
 
     body.append(&offload);
+
+    // Without a demuxer or decoder (e.g. gst-plugins-good missing for MP4)
+    // the stream just errors and the viewer stays black; say why instead.
+    let path_owned = path.to_string();
+    let body_weak = body.downgrade();
+    stream.connect_error_notify(move |stream| {
+        let Some(err) = stream.error() else { return };
+        tracing::warn!("video playback failed for {path_owned}: {err}");
+        let Some(body) = body_weak.upgrade() else { return };
+        body.remove(&offload);
+        let column = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .vexpand(true)
+            .build();
+        let label = gtk::Label::builder()
+            .label(
+                crate::i18n::t("media_video_play_failed")
+                    .replace("{error}", err.message()),
+            )
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .css_classes(["dim-label"])
+            .build();
+        let open = gtk::Button::with_label(&crate::i18n::t("media_open_externally"));
+        open.add_css_class("suggested-action");
+        open.set_halign(gtk::Align::Center);
+        let p = path_owned.clone();
+        open.connect_clicked(move |_| open_path_externally(&p));
+        column.append(&label);
+        column.append(&open);
+        body.append(&column);
+    });
     stream.play();
 }
 

@@ -212,6 +212,7 @@
   "media_text_truncated": "แสดงเฉพาะส่วนต้นของไฟล์ใหญ่…",
   "media_file_size": "{size}",
   "media_unsupported_preview": "ไม่มีพรีวิวในแอป ดาวน์โหลดหรือเปิดด้วยแอปอื่น",
+  "media_video_play_failed": "ไม่สามารถเล่นวิดีโอนี้ในแอปได้ ({error}) เปิดด้วยแอปอื่นได้",
   "pick_voice": "เลือกไฟล์เสียง",
   "attach_file": "แนบรูป วิดีโอ เสียง หรือไฟล์",
   "stickers": "สติกเกอร์",

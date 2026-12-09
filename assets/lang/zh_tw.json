@@ -212,6 +212,7 @@
   "media_text_truncated": "檔案太大，只顯示前面一部分…",
   "media_file_size": "{size}",
   "media_unsupported_preview": "這個檔案無法在程式內預覽，請下載或用外部程式開啟。",
+  "media_video_play_failed": "這部影片無法在程式內播放（{error}）。可以用外部程式開啟。",
   "pick_voice": "選擇音訊檔",
   "attach_file": "附加照片、影片、音訊或檔案",
   "stickers": "貼圖",

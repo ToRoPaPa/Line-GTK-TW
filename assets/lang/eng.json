@@ -212,6 +212,7 @@
   "media_text_truncated": "Showing first part of a large file…",
   "media_file_size": "{size}",
   "media_unsupported_preview": "No in-app preview for this file. Download or open externally.",
+  "media_video_play_failed": "This video can't play in the app ({error}). You can open it in another app.",
   "pick_voice": "Choose audio file",
   "attach_file": "Attach photo, video, audio, or file",
   "stickers": "Stickers",
