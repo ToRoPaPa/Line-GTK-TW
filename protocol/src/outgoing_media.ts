@@ -293,6 +293,24 @@ export function createOutgoingMedia(runtime: OutgoingMediaRuntime) {
     const report = opts.onProgress ?? (() => {});
 
     const oType = opts.oType;
+    if (oType === "video") {
+      // Phones refuse an E2EE video unless it is encrypted in chunks, stored
+      // with its video MIME type and has an __ud-hash sidecar; otherwise they
+      // say the file has expired. linejs's own upload does all of that.
+      report(0.35, "Uploading…");
+      const sent = await client.base.obs.uploadMediaByE2EE({
+        to: opts.to,
+        oType: "video",
+        data: opts.data.type
+          ? opts.data
+          : new Blob([await opts.data.arrayBuffer()], { type: "video/mp4" }),
+        filename: opts.filename,
+        preview: opts.preview,
+        durationMs: opts.durationMs,
+      });
+      report(0.92, "Finishing…");
+      return sent as { id?: unknown; createdTime?: unknown; contentType?: unknown };
+    }
     const typeSet: Record<MediaOType, [string, number]> = {
       image: ["emi", 1],
       video: ["emv", 2],
@@ -340,7 +358,7 @@ export function createOutgoingMedia(runtime: OutgoingMediaRuntime) {
       params,
     });
 
-    if (oType === "image" || oType === "gif" || oType === "video") {
+    if (oType === "image" || oType === "gif") {
       report(0.55, "Uploading preview…");
       let previewEdata: Blob;
       if (opts.preview) {
@@ -378,7 +396,7 @@ export function createOutgoingMedia(runtime: OutgoingMediaRuntime) {
       e2eeVersion: "2",
     };
     if (
-      (oType === "audio" || oType === "video") &&
+      oType === "audio" &&
       opts.durationMs != null &&
       Number.isFinite(opts.durationMs)
     ) {
@@ -387,7 +405,7 @@ export function createOutgoingMedia(runtime: OutgoingMediaRuntime) {
     if (oType === "file") {
       meta.FILE_NAME = opts.filename;
     }
-    if (oType === "image" || oType === "gif" || oType === "video") {
+    if (oType === "image" || oType === "gif") {
       meta.MEDIA_CONTENT_INFO = JSON.stringify({
         category: "original",
         fileSize: edata.size,
@@ -505,6 +523,7 @@ export function createOutgoingMedia(runtime: OutgoingMediaRuntime) {
               data: blob,
               filename: name,
               preview,
+              durationMs: dur,
             }) as typeof sent;
             report(0.9, "Finishing…");
           } catch (e2) {
