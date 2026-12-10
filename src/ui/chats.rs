@@ -419,6 +419,15 @@ pub(super) fn build_chat_row(
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .css_classes(["line-chat-preview"])
         .build();
+    // A multi-line message must stay one line here; otherwise each line is
+    // ellipsized on its own and the row grows. Every setter goes through this.
+    preview.set_text(&one_line(&preview_text));
+    preview.connect_label_notify(|label| {
+        let text = label.text();
+        if text.contains(['\n', '\r', '\t']) {
+            label.set_text(&one_line(&text));
+        }
+    });
     bottom.append(&preview);
 
     text_col.append(&top);
@@ -686,4 +695,9 @@ pub(super) fn apply_peer_read(state: &AppState, chat_mid: &str, user_mid: &str, 
     if record_peer_read(state, chat_mid, user_mid, message_id) {
         refresh_read_labels(state, chat_mid);
     }
+}
+
+/// Collapse line breaks and runs of whitespace into single spaces.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
