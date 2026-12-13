@@ -586,6 +586,12 @@ pub(super) fn send_local_media_path(state: &AppState, path: PathBuf) {
         toast(state, &crate::i18n::t("select_chat_first"));
         return;
     };
+    send_local_media_path_to(state, &chat_mid, path);
+}
+
+/// Send a local file to any chat; the open thread shows it only if it is that chat.
+pub(super) fn send_local_media_path_to(state: &AppState, chat_mid: &str, path: PathBuf) {
+    let chat_mid = chat_mid.to_string();
     if !*state.session_ready.borrow() {
         toast(state, &crate::i18n::t("still_restoring"));
         return;

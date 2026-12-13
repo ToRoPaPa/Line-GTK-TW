@@ -618,6 +618,9 @@ fn show_message_menu(state: &AppState, widget: &gtk::Box, msg: &MessageInfo, x: 
         if media == "IMAGE" {
             actions.insert(0, ("copy_image", "menu_copy_image"));
         }
+        if media != "AUDIO" {
+            actions.insert(0, ("share", "menu_share"));
+        }
         for (action, label) in actions {
             let button = item(&crate::i18n::t(label));
             let (state, popover, msg) = (state.clone(), popover.clone(), msg.clone());

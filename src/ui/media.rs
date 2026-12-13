@@ -148,7 +148,7 @@ pub(super) fn request_media_download(state: &AppState, msg: &MessageInfo, action
         .cloned()
         .unwrap_or_else(|| msg.clone());
     // Viewer and image copy want the full image, not the chat thumbnail.
-    let for_viewer = action == "open_viewer" || action == "copy_image";
+    let for_viewer = matches!(action, "open_viewer" | "copy_image" | "share");
     if let Some(path) = local_media_path(&msg, for_viewer) {
         finish_media_action(
             state,
@@ -197,6 +197,7 @@ pub(super) fn finish_media_action(
                 |_| {},
             );
         }
+        "share" => share_media_picker(state, path, suggest_name),
         "copy_image" => {
             let texture = crate::sticker_anim::safe_image_info(path)
                 .and_then(|_| gdk::Texture::from_filename(path).ok());
@@ -1670,21 +1671,22 @@ pub(super) fn copy_into_media_cache(
 ) -> anyhow::Result<PathBuf> {
     let dir = state.data_dir.join("cache/media");
     std::fs::create_dir_all(&dir)?;
-    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("bin");
+    // Keep the original name (the sidecar strips the `out-<ms>-` prefix and
+    // sends the rest as the file name), minus anything unsafe in a path.
+    let original = src
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file.bin")
+        .chars()
+        .map(|c| if c == '/' || c == '\\' || c.is_control() { '_' } else { c })
+        .collect::<String>();
     let name = format!(
-        "out-{}-{}.{}",
+        "out-{}-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0),
-        src.file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("file")
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-            .take(40)
-            .collect::<String>(),
-        ext
+        original
     );
     let dest = dir.join(name);
     std::fs::copy(src, &dest)?;
@@ -2091,4 +2093,121 @@ pub(super) fn pump_media_queue(state: &AppState) {
             pump_media_queue(&state3);
         });
     });
+}
+
+/// Pick a chat or group and send this media file there.
+fn share_media_picker(state: &AppState, path: &str, suggest_name: &str) {
+    // Stage under the name the recipient should see (the cache file is named
+    // after the message id).
+    let staged = {
+        let dir = state.data_dir.join("cache/media/share");
+        let _ = std::fs::create_dir_all(&dir);
+        let dest = dir.join(suggest_name.replace(['/', '\\'], "_"));
+        if std::fs::copy(path, &dest).is_ok() {
+            dest
+        } else {
+            PathBuf::from(path)
+        }
+    };
+
+    let dialog = libadwaita::Dialog::builder()
+        .title(crate::i18n::t("share_to_title"))
+        .content_width(420)
+        .content_height(560)
+        .build();
+    let header = libadwaita::HeaderBar::new();
+    let search = gtk::SearchEntry::builder()
+        .placeholder_text(crate::i18n::t("search"))
+        .margin_start(12)
+        .margin_end(12)
+        .margin_top(6)
+        .margin_bottom(6)
+        .build();
+    let list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["navigation-sidebar"])
+        .build();
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .child(&list)
+        .build();
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    column.append(&search);
+    column.append(&scroller);
+    let view = libadwaita::ToolbarView::new();
+    view.add_top_bar(&header);
+    view.set_content(Some(&column));
+    dialog.set_child(Some(&view));
+
+    let mut chats: Vec<ChatInfo> = state
+        .chats
+        .borrow()
+        .iter()
+        .filter(|c| !c.mid.is_empty())
+        .cloned()
+        .collect();
+    chats.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
+    let names: Rc<Vec<String>> = Rc::new(chats.iter().map(|c| c.name.to_lowercase()).collect());
+    for chat in &chats {
+        let row_box = gtk::Box::builder()
+            .spacing(10)
+            .margin_top(4)
+            .margin_bottom(4)
+            .build();
+        let avatar = libadwaita::Avatar::new(32, Some(&chat.name), true);
+        if let Some(texture) = chat
+            .avatar_path
+            .as_deref()
+            .filter(|p| std::path::Path::new(p).exists())
+            .and_then(|p| gdk::Texture::from_filename(p).ok())
+        {
+            avatar.set_custom_image(Some(&texture));
+        }
+        let label = gtk::Label::builder()
+            .label(&chat.name)
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        row_box.append(&avatar);
+        row_box.append(&label);
+        let row = gtk::ListBoxRow::builder().child(&row_box).activatable(true).build();
+        list.append(&row);
+    }
+
+    {
+        let names = names.clone();
+        let search_c = search.clone();
+        list.set_filter_func(move |row| {
+            let q = search_c.text().to_lowercase();
+            q.is_empty()
+                || usize::try_from(row.index())
+                    .ok()
+                    .and_then(|i| names.get(i))
+                    .is_some_and(|n| n.contains(q.trim()))
+        });
+    }
+    {
+        let list = list.clone();
+        search.connect_search_changed(move |_| list.invalidate_filter());
+    }
+
+    let chats = Rc::new(chats);
+    {
+        let (state, dialog, chats) = (state.clone(), dialog.clone(), chats.clone());
+        list.connect_row_activated(move |_, row| {
+            let Some(chat) = usize::try_from(row.index()).ok().and_then(|i| chats.get(i)) else {
+                return;
+            };
+            dialog.close();
+            send_local_media_path_to(&state, &chat.mid, staged.clone());
+            toast(
+                &state,
+                &crate::i18n::tf("shared_to", &[("name", &chat.name)]),
+            );
+        });
+    }
+    dialog.present(Some(&state.window));
+    search.grab_focus();
 }

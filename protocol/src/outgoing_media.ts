@@ -169,6 +169,97 @@ export function createOutgoingMedia(runtime: OutgoingMediaRuntime) {
     }
   }
 
+  /** Codec names of a media file's first video and audio streams. */
+  async function probeCodecs(
+    path: string,
+  ): Promise<{ format: string; video: string; audio: string } | null> {
+    try {
+      const { success, stdout } = await new Deno.Command("ffprobe", {
+        args: [
+          "-v",
+          "error",
+          "-show_entries",
+          "format=format_name:stream=codec_type,codec_name",
+          "-of",
+          "json",
+          path,
+        ],
+        stdout: "piped",
+        stderr: "null",
+      }).output();
+      if (!success) return null;
+      const j = JSON.parse(new TextDecoder().decode(stdout)) as {
+        format?: { format_name?: string };
+        streams?: { codec_type?: string; codec_name?: string }[];
+      };
+      const first = (t: string) =>
+        j.streams?.find((x) => x.codec_type === t)?.codec_name ?? "";
+      return {
+        format: j.format?.format_name ?? "",
+        video: first("video"),
+        audio: first("audio"),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * LINE phones only play H.264/AAC in MP4; a WebM/VP9 screen recording sent
+   * as is shows up there as unreadable. Re-encode anything else to that.
+   * Returns the original path when it already fits or ffmpeg is missing.
+   */
+  async function lineCompatibleVideo(
+    filePath: string,
+    name: string,
+  ): Promise<{ path: string; name: string }> {
+    const info = await probeCodecs(filePath);
+    if (!info) return { path: filePath, name };
+    const mp4 = /mp4|mov/.test(info.format);
+    const audioOk = !info.audio || info.audio === "aac";
+    if (mp4 && info.video === "h264" && audioOk) {
+      // Right content, but the name may still say .webm or similar.
+      return { path: filePath, name: name.replace(/\.[^.]*$/, "") + ".mp4" };
+    }
+    const base = name.replace(/\.[^.]*$/, "") || "video";
+    const dest = join(mediaDir, `send-${Date.now()}-${base}.mp4`);
+    const args = ["-y", "-i", filePath, "-map", "0:v:0", "-map", "0:a:0?"];
+    if (info.video === "h264") args.push("-c:v", "copy");
+    else {
+      args.push(
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "23",
+        "-pix_fmt",
+        "yuv420p",
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+      );
+    }
+    args.push("-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", dest);
+    try {
+      const { success } = await new Deno.Command("ffmpeg", {
+        args,
+        stdout: "null",
+        stderr: "null",
+      }).output();
+      if (success && (await Deno.stat(dest)).size > 1024) {
+        console.error(
+          `[send_media] re-encoded ${info.format}/${info.video}/${
+            info.audio || "-"
+          } video to H.264 MP4`,
+        );
+        return { path: dest, name: `${base}.mp4` };
+      }
+    } catch (e) {
+      console.error("[send_media] video re-encode failed", e);
+    }
+    return { path: filePath, name };
+  }
+
   async function extractVideoThumb(
     filePath: string,
     messageId: string,
@@ -450,7 +541,7 @@ export function createOutgoingMedia(runtime: OutgoingMediaRuntime) {
     };
     try {
       report(0.02, "Reading file…");
-      const data = await Deno.readFile(filePath);
+      let data = await Deno.readFile(filePath);
       if (data.length < 32) {
         fail(id, "file_too_small");
         emitEvent("upload_progress", {
@@ -461,8 +552,19 @@ export function createOutgoingMedia(runtime: OutgoingMediaRuntime) {
         });
         return;
       }
-      const name = filePath.split("/").pop() || "file.bin";
+      // The UI stages files as `out-<ms>-<original name>`; send the original.
+      let name = (filePath.split("/").pop() || "file.bin")
+        .replace(/^out-\d+-(?=.)/, "");
       const oType = normalizeMediaOType(oTypeRaw ?? "auto", name);
+      if (oType === "video") {
+        report(0.04, "Converting video…");
+        const fixed = await lineCompatibleVideo(filePath, name);
+        name = fixed.name;
+        if (fixed.path !== filePath) {
+          filePath = fixed.path;
+          data = await Deno.readFile(filePath);
+        }
+      }
       if (oType === "audio" && data.length < 1024) {
         fail(id, "audio_file_too_small");
         emitEvent("upload_progress", {
