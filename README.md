@@ -4,66 +4,50 @@
 
 ## 中文說明
 
-非官方的 Linux 原生 LINE 用戶端，介面使用 GTK4 / Libadwaita，通訊協定透過 [linejs](https://github.com/evex-dev/linejs)。
-LINE 官方 Chrome 擴充功能將於 2027-01-26 停止服務，之後 Linux 就沒有官方的使用方式了。這個 fork 的目標是讓它成為能日常使用的 Linux LINE 用戶端。
+Line-GTK-TW 是非官方的 Linux 原生 LINE 用戶端。介面使用 GTK 4 與 Libadwaita，背景通訊使用 Deno 和 linejs 3.6.14。
+
+[English feature guide](#english)
 
 ![主畫面](./assets/screenshot.png)
 
 <sub>個人資訊已模糊處理。</sub>
 
-### 功能
+### 目前支援
 
-**基本功能（原專案即有）**
+| 功能 | 可使用的操作 |
+| --- | --- |
+| 登入與好友 | 用手機 LINE 掃描 QR 碼，將 Line-GTK 加為追加裝置。可瀏覽好友清單、依 LINE ID 加好友。 |
+| 一對一與群組聊天 | 收發文字、貼圖、照片、影片、語音訊息和檔案。可貼上或拖放附件、錄製語音訊息。 |
+| 訊息操作 | 查看已讀、LINE 表情貼、網址預覽和位置卡片。可引用回覆、複製文字、使用 6 種基本表情回應，或在 24 小時內收回自己的訊息。群組支援 @成員與 @所有人。 |
+| 聊天清單 | 顯示最後訊息、時間和未讀數。可置頂、隱藏、靜音，並依好友、群組、官方帳號篩選。隱藏的聊天室收到新訊息時會重新出現。 |
+| 歷史訊息與草稿 | 往上捲動會載入更早的訊息。Ctrl+F 可搜尋目前聊天室已載入的訊息。切換聊天室時會保留各聊天室尚未送出的文字。 |
+| 媒體與下載 | 內建圖片、影片、PDF 和文字檔檢視器。可另存附件、複製圖片、將媒體分享至另一個聊天室。影片播放依賴系統的解碼器，也可用外部播放器開啟。 |
+| 記事本與相簿瀏覽 | 從聊天室右上角「⋮」選單閱讀記事、查看留言和瀏覽相簿。可放大及另存照片、點選後載入相簿影片。點選建立相簿的通知也可開啟相簿列表。 |
+| 通話紀錄 | 在聊天室顯示通話時長，例如「通話時間 0:56」。零秒或缺少時長的項目顯示「通話紀錄」。 |
+| 桌面整合 | 支援桌面通知、通知快速回覆、系統匣、工作列未讀徽章、主題和可選用的 Discord 狀態顯示。繁體中文、英文、泰文介面。 |
 
-- QR 碼登入（以「其他裝置」身分登入，手機照常使用）
-- 一對一、群組聊天，好友清單，貼圖
-- 照片、影片、語音訊息、檔案的收發；貼上與拖放附件
-- 內建圖片、影片、PDF、文字檢視器，下載管理
-- 系統匣、主題、Discord 狀態顯示
-- 介面語言：繁體中文、英文、泰文
+Line-GTK 支援 Letter Sealing 訊息與附件。斷線或睡眠喚醒後會重新連線及同步，設定頁可檢視和清除各類快取。加密歷史訊息仍受限於這台裝置持有的金鑰。 [群組加密相容性修正](https://github.com/evex-dev/linejs/issues/301)
 
-**這個 fork 新增或改進的**
+### 實驗功能
 
-- **繁體中文（台灣）介面**
-- **端對端加密（Letter Sealing）相容性修正**
-  - Line-GTK 傳出的群組訊息，手機和其他電腦都能正常解密（根本原因回報為 [linejs#301](https://github.com/evex-dev/linejs/issues/301)，上游已在 linejs 3.6.13 修正，本專案已升級）。
-  - 對方換過加密金鑰後的舊訊息也能解開。
-  - 登入前的加密訊息無法解密時，會顯示說明，不再顯示 `(none)`。
-- **聊天清單**
-  - 仿官方 App 的版面：最後一則訊息、時間、未讀數、群組名稱與發言者。
-  - 右鍵可以置頂或隱藏聊天室；隱藏的聊天室有新訊息時會再出現。
-  - 可依好友／群組／官方帳號篩選，可以複選。
-- **訊息**
-  - 已讀狀態、LINE 表情貼（sticon）、網址預覽、位置資訊卡片。
-  - 往上捲動會自動載入更早的訊息。
-  - 送出速度更快：直接用加密送出，少一次必定被拒絕的請求。
-- **訊息右鍵選單**
-  - 表情回應（LINE 的 6 種基本回應）、引用回覆、複製文字。
-  - 收回自己 24 小時內的訊息；別人收回的訊息會顯示「XXX已收回訊息」。
-  - 圖片、影片、檔案：另存新檔、在資料夾中顯示、複製圖片。
-- **群組 @提及**：輸入 @ 會跳出成員清單，也可以選「所有人」；被提及時，即使群組已關閉通知也會提醒。
-- **瀏覽記事本與相簿**：從聊天室右上角的「⋮」選單查看記事全文、留言與相簿。點選照片可放大或另存，影片點選後才下載。也可以點選建立相簿的通知開啟相簿列表。目前僅供瀏覽。
-- **搜尋與草稿**：Ctrl+F 搜尋目前聊天室已載入的訊息；切換聊天室時，沒送出的文字會保留。
-- **輸入框**：預設一行，Shift+Enter 換行並往下擴展；打開聊天室會自動 focus 到輸入框。
-- **通知**：桌面通知上有「回覆」按鈕，會開一個小視窗直接回覆，不用切換聊天室。
-- **連線穩定性**
-  - 睡眠喚醒或斷線恢復後自動重新同步，並改用新的網路連線，不會卡在逾時。
-  - 剛送出的訊息不會被晚到的舊資料蓋掉。
-  - 登入資料原子寫入，並保存 LINE 自動更新的權杖；開機時網路還沒好，會自動重試約 1 分鐘，不會直接跳回登入畫面。
-- **桌面整合**：工作列顯示未讀數字，只允許開一個視窗。
-- **設定**：快取頁面顯示各類快取大小，可分別清除。
-- **其他**：修正 QR 登入；減少啟動時的請求量，降低被 LINE 判定異常的風險；關閉程式時一併結束背景程序；下載和圖片解碼設有大小上限。
+**一對一語音通話**可從「設定 → 實驗功能」開啟，支援撥打、接聽和掛斷。預設關閉，變更設定會重新啟動程式並要求掃 QR 碼重新登入。通話穩定性仍在測試中。聊天室的通話紀錄在關閉此功能時也會顯示。
 
-部分功能參考並移植自其他 fork（[WindyWin](https://github.com/WindyWin/Line-GTK)、[TangerineNightmare/line-gtk-super](https://github.com/TangerineNightmare/line-gtk-super)、[yu88569](https://github.com/yu88569/Line-yux)、[Coded5](https://github.com/Coded5/Line-GTK)、[urguide](https://github.com/urguide/line-rust)），來源記載於各 commit 訊息中。
+### 尚未支援
 
-**尚未支援**：語音／視訊通話（實驗中，預設關閉）、LINE 社群（OpenChat）、新增、編輯或刪除記事與相簿、付費表情回應、多帳號切換。
+- **群組語音和視訊通話**，以及一對一視訊通話。
+- **LINE 社群（OpenChat）**。
+- **記事本編輯與互動**，包含發表、編輯、刪除記事，以及新增留言或按讚。
+- **相簿管理**，包含建立、重新命名、刪除相簿，以及上傳、移除照片或影片。
+- **付費表情回應、多帳號切換與跨聊天室的完整歷史訊息搜尋**。
+
+部分功能參考或移植自其他 fork，來源記載於各提交訊息中。 [WindyWin](https://github.com/WindyWin/Line-GTK) · [TangerineNightmare](https://github.com/TangerineNightmare/line-gtk-super) · [yu88569](https://github.com/yu88569/Line-yux) · [Coded5](https://github.com/Coded5/Line-GTK) · [urguide](https://github.com/urguide/line-rust)
 
 ### 系統需求
 
 | 套件 | 用途 |
 | --- | --- |
 | Rust（stable） | 編譯主程式 |
-| GTK4、Libadwaita 1.5 以上 | 介面 |
+| GTK 4.14 以上、Libadwaita 1.5 以上 | 介面 |
 | Deno 2 | 執行通訊協定的背景程序（第一次執行時會自動下載相依套件，需要網路） |
 | ffmpeg / ffprobe | 錄製語音訊息、影片縮圖 |
 | poppler（選用） | PDF 預覽 |
@@ -81,7 +65,7 @@ sudo pacman -S --needed base-devel git rust gtk4 libadwaita deno ffmpeg
 # 選用：PDF 預覽、更多影片格式
 sudo pacman -S --needed poppler gst-plugins-good gst-libav
 
-git clone https://github.com/ToRoPaPa/Line-GTK-TW.git
+git clone --branch zh-tw-improvements https://github.com/ToRoPaPa/Line-GTK-TW.git
 cd Line-GTK-TW
 cargo build --release
 ./target/release/line-gtk
@@ -137,76 +121,56 @@ cargo build --release
 2. 用手機 LINE 的 QR 碼掃描器掃描，並在手機上確認登入。
 3. 如果電腦畫面出現驗證碼，請在手機上輸入。
 
-登入後手機照常使用，Line-GTK 是以「其他裝置」的身分登入。登入資料存在 `~/.local/share/line-gtk/`，請不要分享這個資料夾。
+Line-GTK 以追加裝置身分登入，手機仍可照常使用。登入資料存在 `~/.local/share/line-gtk/`，請不要分享這個資料夾。
 
 ### 注意事項與常見問題
 
 - **這是非官方用戶端**，使用可能違反 LINE 的使用條款，帳號有被限制的風險，請自行評估。程式已盡量避免多餘的請求。
-- **登入前的加密訊息看不到**：端對端加密的訊息只有登入當下已存在的裝置能解開，所以登入之前的部分訊息會顯示「無法解密這則加密訊息」，這是正常的。
-- **群組出現「請先用手機在群組傳一則訊息」**：這個群組還沒有加密金鑰，用手機在群組傳一則訊息後就能從 Line-GTK 傳送了。
-- **LINE 社群（OpenChat）**目前不支援，請用手機。
+- **部分加密歷史訊息無法顯示**。這台裝置若缺少該則訊息的金鑰，聊天室會顯示「無法解密這則加密訊息」。
+- **群組提示「請先用手機在群組傳一則訊息」**。這表示目前沒有可用的群組加密金鑰。用手機在該群組傳送一則訊息後，再從 Line-GTK 重試。
 
 > 非官方用戶端，與 LY Corporation 無關，使用風險請自行評估。
 
 ---
 
-## What this fork changes
+## English
 
-The official LINE Chrome extension shuts down on 2027-01-26, leaving Linux without an official client. This fork aims to make Line-GTK usable as a daily driver.
+Line-GTK-TW is an unofficial native LINE client for Linux. It uses GTK 4 and Libadwaita for the interface and Deno with linejs 3.6.14 for the protocol. See [Build and run](#build-and-run) for this fork.
 
-- **Traditional Chinese (Taiwan) UI**
-- **Letter Sealing (E2EE) interop fixes**
-  - Group messages sent from Line-GTK now decrypt on phones and other desktops (root cause reported as [evex-dev/linejs#301](https://github.com/evex-dev/linejs/issues/301), fixed upstream in linejs 3.6.13).
-  - Messages sealed with a contact's rotated key decrypt again.
-  - Messages sealed before this login show an explanation instead of `(none)`.
-- **Chat list** in the style of the official app: last message, time, unread count, group names and senders; right-click to pin or hide a chat, and filter by friends / groups / official accounts (any combination).
-- **Messages**: read receipts, LINE emoji (sticons), link previews, location cards, and faster sending; scrolling up loads older messages.
-- **Message menu** (right-click): reactions, quoted replies, copy, unsend (within 24 hours), and Save as / Show in folder / Copy image for media. Messages unsent by others show "… unsent a message", as in the LINE apps.
-- **Group @mentions**: type @ to pick a member or "All"; a mention still notifies in a muted group.
-- **Notes and albums** — Open the top-right menu in a chat to read posts and comments or browse albums. Click a photo to view or save it. Videos download on demand. Click an album creation notice to open the chat’s albums. Editing is unavailable.
-- **Search and drafts**: Ctrl+F searches the loaded messages of the open chat; unsent text is kept per chat.
-- **Reply from notifications**: a Reply button on desktop notifications opens a small reply window.
-- **Connection**: re-syncs after suspend or a network drop on fresh connections (no more request timeouts after resume), and just-sent messages are no longer lost from the open thread.
-- **Desktop**: unread badge on the taskbar, single instance.
-- **Composer** starts at one line and grows on Shift+Enter; opening a chat focuses it.
-- **Settings** show the size of each cache, with a new link-preview cache.
-- **Other**: QR login fix, fewer startup requests (less likely to look unusual to LINE), the sidecar exits with the app, the session file is written atomically and refreshed tokens are saved, boot restore retries while the network comes up, and downloads and image decoding are bounded.
+### Supported features
 
-Some features are ported from or based on other forks ([WindyWin](https://github.com/WindyWin/Line-GTK), [TangerineNightmare/line-gtk-super](https://github.com/TangerineNightmare/line-gtk-super), [yu88569](https://github.com/yu88569/Line-yux), [Coded5](https://github.com/Coded5/Line-GTK), [urguide](https://github.com/urguide/line-rust)); each commit message names its source.
+| Feature | What you can do |
+| --- | --- |
+| Login and friends | Scan a QR code with LINE on your phone to sign in as an additional device. Browse your friends and add people by LINE ID. |
+| Direct and group chats | Send and receive text, stickers, photos, videos, voice messages, and files. Record voice messages and paste or drag in attachments. |
+| Message actions | View read receipts, LINE emoji, link previews, and location cards. Quote, copy, use the six basic reactions, and unsend your own messages within 24 hours. Mention members or everyone in a group. |
+| Chat list | See the latest message, timestamp, and unread count. Pin, hide, or mute chats, and filter by friends, groups, or official accounts. New messages bring hidden chats back. |
+| History and drafts | Scroll up to load older history. Ctrl+F searches loaded messages in the current chat. Drafts are kept per chat while switching conversations. |
+| Media and downloads | View images, video, PDF, and text files. Save attachments, copy images, and share media to another chat. Video playback depends on installed codecs and can fall back to an external player. |
+| Notes and albums | Open the chat's top-right menu to read notes and comments, browse albums, and view or save photos. Album videos load on demand. Click an album creation notice to open the chat's albums. |
+| Call history | Read call duration in the chat, such as “Call duration 0:56”. Entries with zero or missing duration display “Call history”. |
+| Desktop integration | Desktop notifications with quick replies, system tray, taskbar unread badge, themes, and optional Discord Rich Presence. Available in Traditional Chinese, English, and Thai. |
 
-See [Build and run](#build-and-run) below.
+The client reconnects and syncs after a network interruption or suspend. Settings show cache sizes by category and let you clear them. Letter Sealing works for messages and attachments. Older encrypted messages still require the corresponding keys on this device. [Group encryption fix](https://github.com/evex-dev/linejs/issues/301)
 
-> Unofficial client, not affiliated with LY Corporation. Use at your own risk.
+### Experimental
 
----
+**One-to-one voice calls** can be enabled in Settings → Experimental. Placing, answering, and ending calls are available in this mode. It is off by default. Changing the setting restarts the app and requires a fresh QR login. Call reliability is still being tested. Call history remains visible with this setting off.
 
-Unofficial native LINE client for Linux. GTK4 / Libadwaita UI with a Deno protocol sidecar ([linejs](https://github.com/evex-dev/linejs)).
+### Unsupported
 
-
-![main](./assets/screenshot.png)
-
----
-
-## Implementation
-
-- [x] QR login (additional device)
-- [x] Chats, messages, stickers, friends
-- [x] Photos, video, voice messages, files
-- [x] Paste and drag-and-drop attachments
-- [x] In-app viewers (image, video, PDF, text)
-- [x] Downloads, tray, Thai / English / Traditional Chinese, themes
-- [x] Discord RPC
-- [ ] Voice call (WIP)
-- [ ] Account switcher
-
----
+- Group voice calls, group video calls, and one-to-one video calls.
+- LINE OpenChat.
+- Creating, editing, or deleting notes, posting comments, and liking notes.
+- Creating, renaming, or deleting albums and adding or removing album media.
+- Paid reactions, account switching, and full-history search across chats.
 
 ## Requirements
 
 | Dependency | Notes |
 | --- | --- |
 | Rust | stable toolchain |
-| GTK4 + Libadwaita | `pacman -S gtk4 libadwaita` |
+| GTK 4.14+ and Libadwaita 1.5+ | `pacman -S gtk4 libadwaita` |
 | Deno | Build-time protocol compiler; source-tree runs use `deno` or `DENO` |
 | ffmpeg / ffprobe | voice record, video thumbs |
 | Optional | `pdftoppm`, `pdftotext` for PDF preview |
@@ -236,7 +200,7 @@ flatpak run dev.linegtk.LineGtk
 ## Build and run
 
 ```bash
-git clone https://github.com/ToRoPaPa/Line-GTK-TW.git
+git clone --branch zh-tw-improvements https://github.com/ToRoPaPa/Line-GTK-TW.git
 cd Line-GTK-TW
 cargo build --release
 ./target/release/line-gtk
