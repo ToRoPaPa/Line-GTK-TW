@@ -770,6 +770,41 @@ pub(super) fn append_message(state: &AppState, msg: &MessageInfo, live: bool) {
         }
     }
 
+    if msg.content_type == "ALBUM_CREATED" {
+        let row = gtk::ListBoxRow::builder()
+            .selectable(false)
+            .activatable(false)
+            .css_classes(["line-day-sep-row"])
+            .build();
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        content.append(&gtk::Image::from_icon_name("folder-pictures-symbolic"));
+        content.append(
+            &gtk::Label::builder()
+                .label(&msg.text)
+                .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::WordChar)
+                .justify(gtk::Justification::Center)
+                .max_width_chars(42)
+                .build(),
+        );
+        let button = gtk::Button::builder()
+            .child(&content)
+            .halign(gtk::Align::Center)
+            .tooltip_text(crate::i18n::t("albums"))
+            .css_classes(["flat", "line-day-sep"])
+            .build();
+        let s = state.clone();
+        button.connect_clicked(move |_| chat_library::open(&s, "albums"));
+        row.set_child(Some(&button));
+        state
+            .msg_rows
+            .borrow_mut()
+            .insert(msg.id.clone(), (row.clone(), msg.clone()));
+        list.append(&row);
+        *state.last_sender.borrow_mut() = None;
+        return;
+    }
+
     let row = gtk::ListBoxRow::new();
     let outer = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)

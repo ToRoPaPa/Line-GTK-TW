@@ -579,6 +579,10 @@ pub(super) fn handle_event(state: &AppState, ev: ProtocolEvent) {
         } => {
             let pending = state.pending.borrow_mut().remove(&id);
             if !ok {
+                if let Some(Pending::Library(tx)) = &pending {
+                    let _ = tx.try_send(None);
+                    return;
+                }
                 if matches!(pending, Some(Pending::Login)) && *state.restarting.borrow() {
                     return;
                 }
@@ -686,6 +690,9 @@ pub(super) fn handle_event(state: &AppState, ev: ProtocolEvent) {
                 return;
             }
             match pending {
+                Some(Pending::Library(tx)) => {
+                    let _ = tx.try_send(Some(result));
+                }
                 Some(Pending::Login) => on_logged_in(state, &result),
                 Some(Pending::ListChats) => {
                     state.refresh_retries.set(0);

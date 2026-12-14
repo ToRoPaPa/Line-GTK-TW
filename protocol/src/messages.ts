@@ -41,3 +41,42 @@ export function coerceI64(value: unknown): bigint | number {
     `cannot coerce thrift i64 from ${typeof value}: ${value}`,
   );
 }
+
+/** Type 16 is shared by album and notebook events. Only AB/BA is the
+ * album-created notification observed on the phone. Leave other events intact
+ * when LINE already supplied a description. */
+export function postNotification(
+  meta: Record<string, string>,
+  text: string,
+  mine: boolean,
+  sender: string,
+  language: string,
+) {
+  const lang = language.toLowerCase();
+  const zh = ["zh_tw", "zh-tw", "zh"].includes(lang);
+  const th = lang === "th" || lang === "thai";
+  const album = meta.serviceType === "AB";
+  const name = String(meta.albumName ?? "").replace(/[\r\n\t]+/g, " ").trim();
+  if (album && meta.locKey === "BA") {
+    const who = mine
+      ? (zh ? "你" : th ? "คุณ" : "You")
+      : sender || (zh ? "對方" : th ? "อีกฝ่าย" : "They");
+    const body = zh
+      ? who + "建立了相簿" + (name ? "「" + name + "」" : "")
+      : th
+      ? who + " สร้างอัลบั้ม" + (name ? " “" + name + "”" : "")
+      : who + " created " + (name ? "the album “" + name + "”" : "an album");
+    return { contentType: "ALBUM_CREATED", text: body };
+  }
+  const fallback = album
+    ? (zh ? "相簿更新" : th ? "อัปเดตอัลบั้ม" : "Album update")
+    : (zh
+      ? "相簿或記事本通知"
+      : th
+      ? "การแจ้งเตือนอัลบั้มหรือโน้ต"
+      : "Album or note notification");
+  const readable = [text, meta.ALT_TEXT].find((value) =>
+    value?.trim() && !/^\[?POSTNOTIFICATION\]?$/i.test(value.trim())
+  );
+  return { contentType: "POSTNOTIFICATION", text: readable || fallback };
+}

@@ -1,5 +1,6 @@
 mod call_window;
 mod calls;
+mod chat_library;
 mod chat_organize;
 mod chats;
 mod composer_input;
@@ -277,6 +278,7 @@ fn build_ui(app: &Application, repo_root: PathBuf, data_dir: PathBuf) -> Result<
     wire_sidebar(&state);
     search_btn.set_tooltip_text(Some(&crate::i18n::t("search_in_chat")));
     message_search::wire(&state, &search_btn);
+    chat_library::wire(&state, &shell.library_btn);
     chat_organize::wire(&state);
     profile_card::wire(&state);
     wire_composer_narrow(&state);

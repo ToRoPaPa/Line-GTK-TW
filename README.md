@@ -42,6 +42,7 @@ LINE 官方 Chrome 擴充功能將於 2027-01-26 停止服務，之後 Linux 就
   - 收回自己 24 小時內的訊息；別人收回的訊息會顯示「XXX已收回訊息」。
   - 圖片、影片、檔案：另存新檔、在資料夾中顯示、複製圖片。
 - **群組 @提及**：輸入 @ 會跳出成員清單，也可以選「所有人」；被提及時，即使群組已關閉通知也會提醒。
+- **瀏覽記事本與相簿**：從聊天室右上角的「⋮」選單查看記事全文、留言與相簿。點選照片可放大或另存，影片點選後才下載。也可以點選建立相簿的通知開啟相簿列表。目前僅供瀏覽。
 - **搜尋與草稿**：Ctrl+F 搜尋目前聊天室已載入的訊息；切換聊天室時，沒送出的文字會保留。
 - **輸入框**：預設一行，Shift+Enter 換行並往下擴展；打開聊天室會自動 focus 到輸入框。
 - **通知**：桌面通知上有「回覆」按鈕，會開一個小視窗直接回覆，不用切換聊天室。
@@ -55,7 +56,7 @@ LINE 官方 Chrome 擴充功能將於 2027-01-26 停止服務，之後 Linux 就
 
 部分功能參考並移植自其他 fork（[WindyWin](https://github.com/WindyWin/Line-GTK)、[TangerineNightmare/line-gtk-super](https://github.com/TangerineNightmare/line-gtk-super)、[yu88569](https://github.com/yu88569/Line-yux)、[Coded5](https://github.com/Coded5/Line-GTK)、[urguide](https://github.com/urguide/line-rust)），來源記載於各 commit 訊息中。
 
-**尚未支援**：語音／視訊通話（實驗中，預設關閉）、LINE 社群（OpenChat）、記事本與相簿管理、付費表情回應、多帳號切換。
+**尚未支援**：語音／視訊通話（實驗中，預設關閉）、LINE 社群（OpenChat）、新增、編輯或刪除記事與相簿、付費表情回應、多帳號切換。
 
 ### 系統需求
 
@@ -155,13 +156,14 @@ The official LINE Chrome extension shuts down on 2027-01-26, leaving Linux witho
 
 - **Traditional Chinese (Taiwan) UI**
 - **Letter Sealing (E2EE) interop fixes**
-  - Group messages sent from Line-GTK now decrypt on phones and other desktops (root cause reported as [evex-dev/linejs#301](https://github.com/evex-dev/linejs/issues/301), fixed upstream in linejs 3.6.13, which this fork uses).
+  - Group messages sent from Line-GTK now decrypt on phones and other desktops (root cause reported as [evex-dev/linejs#301](https://github.com/evex-dev/linejs/issues/301), fixed upstream in linejs 3.6.13).
   - Messages sealed with a contact's rotated key decrypt again.
   - Messages sealed before this login show an explanation instead of `(none)`.
 - **Chat list** in the style of the official app: last message, time, unread count, group names and senders; right-click to pin or hide a chat, and filter by friends / groups / official accounts (any combination).
 - **Messages**: read receipts, LINE emoji (sticons), link previews, location cards, and faster sending; scrolling up loads older messages.
 - **Message menu** (right-click): reactions, quoted replies, copy, unsend (within 24 hours), and Save as / Show in folder / Copy image for media. Messages unsent by others show "… unsent a message", as in the LINE apps.
 - **Group @mentions**: type @ to pick a member or "All"; a mention still notifies in a muted group.
+- **Notes and albums** — Open the top-right menu in a chat to read posts and comments or browse albums. Click a photo to view or save it. Videos download on demand. Click an album creation notice to open the chat’s albums. Editing is unavailable.
 - **Search and drafts**: Ctrl+F searches the loaded messages of the open chat; unsent text is kept per chat.
 - **Reply from notifications**: a Reply button on desktop notifications opens a small reply window.
 - **Connection**: re-syncs after suspend or a network drop on fresh connections (no more request timeouts after resume), and just-sent messages are no longer lost from the open thread.

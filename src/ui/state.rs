@@ -189,6 +189,7 @@ pub(super) struct PendingNotif {
 
 #[derive(Debug, Clone)]
 pub(super) enum Pending {
+    Library(async_channel::Sender<Option<serde_json::Value>>),
     Login,
     ListChats,
     ListFriends,

@@ -44,6 +44,7 @@ pub struct ShellWidgets {
     pub sticker_btn: gtk::Button,
     pub call_btn: gtk::Button,
     pub mute_btn: gtk::Button,
+    pub library_btn: gtk::MenuButton,
     pub search_btn: gtk::Button,
     pub jump_banner: gtk::Revealer,
     pub reply_revealer: gtk::Revealer,
@@ -308,9 +309,14 @@ pub fn build_shell_page() -> ShellWidgets {
         .css_classes(["flat", "circular"])
         .build();
     chat_bar.append(&title_col);
+    let library_btn = gtk::MenuButton::builder()
+        .icon_name("view-more-symbolic")
+        .css_classes(["flat", "circular"])
+        .build();
     chat_bar.append(&search_btn);
     chat_bar.append(&mute_btn);
     chat_bar.append(&call_btn);
+    chat_bar.append(&library_btn);
 
     let msg_stack = gtk::Stack::builder()
         .vexpand(true)
@@ -631,6 +637,7 @@ pub fn build_shell_page() -> ShellWidgets {
         sticker_btn,
         call_btn,
         mute_btn,
+        library_btn,
         search_btn,
         jump_banner,
         reply_revealer,
@@ -650,6 +657,20 @@ pub fn load_css() {
     let provider = gtk::CssProvider::new();
     provider.load_from_string(
         r#"
+        .library-grid > flowboxchild { padding: 0; }
+        button.library-album { padding: 6px; border-radius: 16px; }
+        .library-cover, button.library-photo {
+            background: alpha(@accent_bg_color, 0.09);
+            color: @accent_color;
+            border-radius: 12px;
+        }
+        button.library-photo { padding: 0; border-radius: 8px; }
+        button.library-album:hover, button.library-photo:hover {
+            background: alpha(@accent_bg_color, 0.14);
+        }
+        button.library-album:hover .library-cover {
+            box-shadow: 0 2px 7px alpha(black, 0.16);
+        }
         .line-shell {
             background: @window_bg_color;
         }

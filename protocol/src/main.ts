@@ -3,6 +3,7 @@
  * NDJSON over stdin/stdout. Heavy I/O is cached + async so GTK stays snappy.
  */
 
+import { browseChat, logLibraryFailure } from "./chat_library.ts";
 import { Client, loginWithAuthToken, TalkMessage } from "@evex/linejs";
 import { openProtocolStorage } from "./protocol_storage.ts";
 import { persistRefreshedTokens, restoreWithRetry } from "./session.ts";
@@ -12,7 +13,7 @@ import { atomicWriteJson, ensurePrivateDir } from "./storage.ts";
 import { AuthStore, LineDevice } from "./auth.ts";
 import { CachePolicy, policyFor } from "./cache_policy.ts";
 import { picturePathOf, profileUrl } from "./contacts.ts";
-import { coerceI64, normalizeRaw } from "./messages.ts";
+import { coerceI64, normalizeRaw, postNotification } from "./messages.ts";
 import * as calls from "./calls.ts";
 import { createOutgoingMedia } from "./outgoing_media.ts";
 import { createMediaCache } from "./media_cache.ts";
@@ -958,7 +959,16 @@ async function loadDiskMessages(chatMid: string): Promise<Json[] | null> {
     if (Date.now() - Number(raw.at || 0) > cachePolicy().diskMsg) return null;
     // v2 adds sticon `segments`; older files lack them and show raw emoji codes.
     if (raw.v !== MSG_DISK_VERSION) return null;
-    if (Array.isArray(raw.messages)) return raw.messages as Json[];
+    if (Array.isArray(raw.messages)) {
+      // Old summaries omitted the event metadata. Do not infer creation
+      // from the placeholder while the normal history refresh runs.
+      for (const msg of raw.messages) {
+        if (msg.contentType === "POSTNOTIFICATION" && !msg.unsent) {
+          msg.text = describePost({}, String(msg.text ?? ""), msg.from).text;
+        }
+      }
+      return raw.messages as Json[];
+    }
   } catch { /* miss */ }
   return null;
 }
@@ -1118,6 +1128,16 @@ async function sealedFileName(id: string, raw: unknown): Promise<string | null> 
   }
 }
 
+function describePost(meta: Record<string, string>, text: string, from: unknown) {
+  return postNotification(
+    meta,
+    text,
+    isMineFrom(from),
+    contactIndex.get(String(from ?? ""))?.name ?? "",
+    Deno.env.get("LINE_GTK_LANG") || "en",
+  );
+}
+
 async function summarizeTalkMessage(
   tm: TalkMessage,
   opts: { withMedia?: boolean } = {},
@@ -1135,7 +1155,7 @@ async function summarizeTalkMessage(
     reactions?: unknown;
     location?: unknown;
   };
-  const contentType = normType(raw.contentType);
+  let contentType = normType(raw.contentType);
   const meta = raw.contentMetadata ?? {};
   let text = tm.text || meta.ALT_TEXT || meta.STKTXT || "";
   let imagePath: string | null = null;
@@ -1302,6 +1322,8 @@ async function summarizeTalkMessage(
         imagePath = await stickers.ensureImage(stkId);
       }
     }
+  } else if (contentType === "POSTNOTIFICATION") {
+    ({ text, contentType } = describePost(meta, text, raw.from));
   } else if (contentType === "FLEX") {
     text = text || meta.ALT_TEXT || "[Flex message]";
   } else if (!text) {
@@ -1458,11 +1480,13 @@ async function summarizeRawMessage(
     console.error("[summarizeRawMessage]", e);
     const r = normalizeRaw(raw as unknown as Record<string, unknown>);
     const meta = (r.contentMetadata ?? {}) as Record<string, string>;
-    const contentType = normType(r.contentType);
+    let contentType = normType(r.contentType);
     let text = richText.stripPua(
       String(r.text ?? meta.ALT_TEXT ?? meta.STKTXT ?? ""),
     );
-    if (!text) {
+    if (contentType === "POSTNOTIFICATION") {
+      ({ text, contentType } = describePost(meta, text, r.from));
+    } else if (!text) {
       if (contentType === "AUDIO") text = "Voice message";
       else if (contentType === "IMAGE") text = "[Image]";
       else if (contentType === "VIDEO") text = "[Video]";
@@ -2483,6 +2507,20 @@ async function handle(req: Json) {
           typeof params.version === "string" ? params.version : undefined,
         );
         break;
+      case "browse_chat": {
+        if (!client) {
+          fail(id, "not_logged_in");
+          break;
+        }
+        const active = client;
+        const page = await browseChat(active.base, params, mediaDir).catch((e) => {
+          logLibraryFailure(String(params.kind), e);
+          throw e;
+        });
+        if (active === client) ok(id, page);
+        else fail(id, "session_changed");
+        break;
+      }
       case "link_preview": {
         const url = String(params.url ?? "");
         ok(id, { queued: true });

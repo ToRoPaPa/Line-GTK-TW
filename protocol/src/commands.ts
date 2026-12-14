@@ -299,6 +299,13 @@ export function createCommandService(runtime: CommandRuntime) {
         Array.isArray(raw?.chats) &&
         Date.now() - Number(raw.at || 0) < cachePolicy().diskChat
       ) {
+        // Early versions cached the raw type label. Let the usual
+        // last-message hydration rebuild just those previews.
+        for (const chat of raw.chats as ChatRow[]) {
+          if (/^(?:[^:]{1,12}: )?\[?POSTNOTIFICATION\]?$/i.test(chat.preview)) {
+            chat.preview = "";
+          }
+        }
         return raw.chats as ChatRow[];
       }
     } catch { /* miss */ }
