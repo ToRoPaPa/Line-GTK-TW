@@ -8,6 +8,40 @@ export function isMediaType(contentType: string): boolean {
     contentType === "FILE";
 }
 
+export function formatCallHistory(
+  text: string,
+  language: string,
+  metadataDuration?: string,
+): string {
+  const history = /^Call History\s*:\s*(\d+) millisecs,\s*Result:\s*-?\d+$/i
+    .exec(text.trim());
+  // Preserve any readable description LINE already provided.
+  if (!history && text.trim() && !/^\[?CALL\]?$/i.test(text.trim())) {
+    return text;
+  }
+
+  const lang = language.toLowerCase();
+  const zh = ["zh_tw", "zh-tw", "zh"].includes(lang);
+  const th = lang === "th" || lang === "thai";
+  const millis = Number(history?.[1] ?? metadataDuration);
+  // The duration is useful even when LINE's result code is unfamiliar.
+  if (!Number.isSafeInteger(millis) || millis <= 0) {
+    return zh ? "通話紀錄" : th ? "ประวัติการโทร" : "Call history";
+  }
+  const seconds = Math.floor(millis / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  const tail = String(seconds % 60).padStart(2, "0");
+  const duration = hours
+    ? `${hours}:${String(minutes % 60).padStart(2, "0")}:${tail}`
+    : `${minutes}:${tail}`;
+  return zh
+    ? `通話時間 ${duration}`
+    : th
+    ? `ระยะเวลาการโทร ${duration}`
+    : `Call duration ${duration}`;
+}
+
 /** LINE sometimes omits contentMetadata; linejs otherwise crashes. */
 export function normalizeRaw(
   raw: Record<string, unknown> | null | undefined,

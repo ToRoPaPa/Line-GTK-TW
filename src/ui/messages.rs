@@ -872,6 +872,17 @@ pub(super) fn append_message(state: &AppState, msg: &MessageInfo, live: bool) {
         append_voice_card(state, &bubble, msg, has_audio);
     } else if is_file {
         append_file_card(state, &bubble, msg);
+    } else if msg.content_type == "CALL" {
+        let record = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        record.append(&gtk::Image::from_icon_name("call-start-symbolic"));
+        let label = gtk::Label::builder()
+            .label(&msg.text)
+            .wrap(true)
+            .xalign(0.0)
+            .css_classes(["line-bubble-text"])
+            .build();
+        record.append(&label);
+        bubble.append(&record);
     } else if let Some(location) = msg.location.as_ref() {
         append_location_card(&bubble, location);
     } else {

@@ -13,7 +13,12 @@ import { atomicWriteJson, ensurePrivateDir } from "./storage.ts";
 import { AuthStore, LineDevice } from "./auth.ts";
 import { CachePolicy, policyFor } from "./cache_policy.ts";
 import { picturePathOf, profileUrl } from "./contacts.ts";
-import { coerceI64, normalizeRaw, postNotification } from "./messages.ts";
+import {
+  coerceI64,
+  formatCallHistory,
+  normalizeRaw,
+  postNotification,
+} from "./messages.ts";
 import * as calls from "./calls.ts";
 import { createOutgoingMedia } from "./outgoing_media.ts";
 import { createMediaCache } from "./media_cache.ts";
@@ -963,7 +968,13 @@ async function loadDiskMessages(chatMid: string): Promise<Json[] | null> {
       // Old summaries omitted the event metadata. Do not infer creation
       // from the placeholder while the normal history refresh runs.
       for (const msg of raw.messages) {
-        if (msg.contentType === "POSTNOTIFICATION" && !msg.unsent) {
+        if (msg.unsent) continue;
+        if (msg.contentType === "CALL") {
+          msg.text = formatCallHistory(
+            String(msg.text ?? ""),
+            Deno.env.get("LINE_GTK_LANG") || "en",
+          );
+        } else if (msg.contentType === "POSTNOTIFICATION") {
           msg.text = describePost({}, String(msg.text ?? ""), msg.from).text;
         }
       }
@@ -1324,6 +1335,12 @@ async function summarizeTalkMessage(
     }
   } else if (contentType === "POSTNOTIFICATION") {
     ({ text, contentType } = describePost(meta, text, raw.from));
+  } else if (contentType === "CALL") {
+    text = formatCallHistory(
+      text,
+      Deno.env.get("LINE_GTK_LANG") || "en",
+      meta.DURATION,
+    );
   } else if (contentType === "FLEX") {
     text = text || meta.ALT_TEXT || "[Flex message]";
   } else if (!text) {
@@ -1486,6 +1503,12 @@ async function summarizeRawMessage(
     );
     if (contentType === "POSTNOTIFICATION") {
       ({ text, contentType } = describePost(meta, text, r.from));
+    } else if (contentType === "CALL") {
+      text = formatCallHistory(
+        text,
+        Deno.env.get("LINE_GTK_LANG") || "en",
+        meta.DURATION,
+      );
     } else if (!text) {
       if (contentType === "AUDIO") text = "Voice message";
       else if (contentType === "IMAGE") text = "[Image]";
@@ -1773,12 +1796,18 @@ async function hydratePreviews(
     // An earlier undecryptable message; worth one more try when the box
     // already handed us the message (no extra request).
     p === `${L.you}: ${L.message}` || p === `${L.they}: ${L.message}`;
-  const missing = chats.filter((c) =>
-    c.lastActivity > 0 &&
-    (lastMessages?.has(c.mid) ? placeholder(c.preview) : (
-      !c.preview || c.preview === "Tap to open" || c.preview === L.tap
-    ))
-  );
+  const missing = chats.filter((c) => {
+    if (c.lastActivity <= 0) return false;
+    const last = lastMessages?.get(c.mid) as Json | undefined;
+    if (!last) {
+      return !c.preview || c.preview === "Tap to open" || c.preview === L.tap;
+    }
+    // Refresh the old call-history placeholder using the message already in
+    // the box, without an extra request or rewriting ordinary chat text.
+    return placeholder(c.preview) ||
+      (normType(last.contentType) === "CALL" &&
+        /\bCall History\s*:|\[CALL\]$/i.test(c.preview));
+  });
 
   const setPreview = (c: ChatRow, preview: string) => {
     c.preview = preview;
