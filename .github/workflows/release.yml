@@ -1,0 +1,94 @@
+name: Linux packages and release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-packages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - uses: Swatinem/rust-cache@v2
+      - name: Check package version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Package version must be numeric major.minor.patch." >&2
+            exit 1
+          fi
+          if [[ "$REF_TYPE" == tag && "$REF_NAME" != "v$version" ]]; then
+            echo "Expected tag v$version to match Cargo.toml." >&2
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+      - name: Install build and packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev rpm rpm2cpio cpio desktop-file-utils
+      - name: Download appimagetool
+        run: |
+          tool="$RUNNER_TEMP/appimagetool.AppImage"
+          curl --fail --show-error --silent --location --retry 3 --max-time 90 \
+            --output "$tool" \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tool" | sha256sum --check
+          chmod +x "$tool"
+      - name: Test and build
+        run: |
+          cargo test --locked --all-targets --all-features
+          cargo build --locked --release
+          deno test --config protocol/deno.json --frozen --allow-read --allow-write protocol/tests/
+          ./scripts/build-sidecar.sh "$RUNNER_TEMP/line-gtk-protocol"
+      - name: Package and verify
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          export APPIMAGETOOL="$RUNNER_TEMP/appimagetool.AppImage"
+          ./packaging/make-linux-packages.sh "$VERSION" "$RUNNER_TEMP/line-gtk-protocol" dist
+          ./packaging/check-linux-packages.sh "$VERSION" dist
+          (cd dist && sha256sum -- *.deb *.rpm *.AppImage > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: line-gtk-tw-linux-x86_64
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: line-gtk-tw-linux-x86_64
+          path: dist/
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS)
+          gh release create "$TAG" dist/*.deb dist/*.rpm dist/*.AppImage dist/SHA256SUMS \
+            --verify-tag --title "Line-GTK-TW $TAG" --generate-notes

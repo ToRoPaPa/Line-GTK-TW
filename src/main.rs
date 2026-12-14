@@ -52,11 +52,11 @@ vah264dec:MAX,vah265dec:MAX,vavp9dec:MAX,vaav1dec:MAX";
 fn discover_repo_root() -> Result<PathBuf> {
     if let Ok(p) = env::var("LINE_GTK_ROOT") {
         let root = PathBuf::from(p);
-        if root.join("protocol/src/main.ts").exists() {
+        if has_protocol_runtime(&root) {
             return Ok(root);
         }
         anyhow::bail!(
-            "LINE_GTK_ROOT={} missing protocol/src/main.ts",
+            "LINE_GTK_ROOT={} is missing the protocol runtime",
             root.display()
         );
     }
@@ -76,10 +76,14 @@ fn discover_repo_root() -> Result<PathBuf> {
         candidates.push(p.parent().unwrap_or(p).to_path_buf());
         candidates.push(p.to_path_buf());
     }
-    for c in candidates {
-        if c.join("protocol/src/main.ts").exists() {
-            return Ok(c);
+    for candidate in candidates {
+        if has_protocol_runtime(&candidate) {
+            return Ok(candidate);
         }
     }
-    anyhow::bail!("could not find LINE GTK resources (protocol/src/main.ts); set LINE_GTK_ROOT")
+    anyhow::bail!("could not find LINE GTK resources and protocol runtime; set LINE_GTK_ROOT")
+}
+
+fn has_protocol_runtime(root: &std::path::Path) -> bool {
+    root.join("protocol/line-gtk-protocol").is_file() || root.join("protocol/src/main.ts").is_file()
 }

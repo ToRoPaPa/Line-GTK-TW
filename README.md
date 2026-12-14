@@ -58,6 +58,8 @@ Wayland 和 X11 都可以用，主要在 Arch 系（CachyOS）的 KDE Plasma 上
 
 ### 安裝與執行
 
+到 [GitHub Releases](https://github.com/ToRoPaPa/Line-GTK-TW/releases) 下載 x86_64 套件。Ubuntu 24.04 或相容的 Debian 系統可使用 `sudo apt install ./套件.deb`，Fedora 系統可使用 `sudo dnf install ./套件.rpm`。AppImage 設為可執行後即可開啟，需先安裝 GTK 4.14 以上、Libadwaita 1.5 以上及 ffmpeg。三種套件都已內建通訊程序。
+
 **Arch Linux／CachyOS／Manjaro**
 
 ```bash
@@ -181,7 +183,9 @@ Wayland and X11 both work. Tested mainly on Arch-based desktops.
 
 ## Install (Arch / AUR)
 
-> The AUR packages and the Flatpak bundle below are upstream builds and do not include this fork's changes. To use this fork, see [Build and run](#build-and-run).
+This fork publishes x86_64 Debian, RPM, and AppImage downloads on [GitHub Releases](https://github.com/ToRoPaPa/Line-GTK-TW/releases). See the [packaging guide](./packaging/README.md) for prerequisites and release steps.
+
+> The AUR packages and the Flatpak bundle below are upstream builds. Arch users can also [build this fork from source](#build-and-run).
 
 ```bash
 # Development snapshot
