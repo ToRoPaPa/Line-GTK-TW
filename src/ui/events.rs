@@ -579,7 +579,7 @@ pub(super) fn handle_event(state: &AppState, ev: ProtocolEvent) {
         } => {
             let pending = state.pending.borrow_mut().remove(&id);
             if !ok {
-                if let Some(Pending::Library(tx)) = &pending {
+                if let Some(Pending::Payload(tx)) = &pending {
                     let _ = tx.try_send(None);
                     return;
                 }
@@ -690,7 +690,7 @@ pub(super) fn handle_event(state: &AppState, ev: ProtocolEvent) {
                 return;
             }
             match pending {
-                Some(Pending::Library(tx)) => {
+                Some(Pending::Payload(tx)) => {
                     let _ = tx.try_send(Some(result));
                 }
                 Some(Pending::Login) => on_logged_in(state, &result),

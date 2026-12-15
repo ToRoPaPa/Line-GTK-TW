@@ -12,7 +12,7 @@ import { fromFileUrl, join } from "@std/path";
 import { atomicWriteJson, ensurePrivateDir } from "./storage.ts";
 import { AuthStore, LineDevice } from "./auth.ts";
 import { CachePolicy, policyFor } from "./cache_policy.ts";
-import { picturePathOf, profileUrl } from "./contacts.ts";
+import { contactKind, picturePathOf, profileUrl } from "./contacts.ts";
 import {
   coerceI64,
   formatCallHistory,
@@ -26,6 +26,7 @@ import { createStickerService } from "./stickers.ts";
 import { createCommandService } from "./commands.ts";
 import { createListener } from "./listener.ts";
 import { createMessageView } from "./message_view.ts";
+import { extractFlex, extractRich } from "./flex.ts";
 import { createRichText, type TextSegment } from "./rich_text.ts";
 import { MessageCache } from "./message_cache.ts";
 import { lineFetch, resetLineConnections } from "./line_fetch.ts";
@@ -221,6 +222,8 @@ const {
   existingImage,
   writeImageFile,
   cacheUrl,
+  cacheFlexImage,
+  existingFlexImage,
   avatarPathFor,
   mediaDest,
   fullDest,
@@ -237,13 +240,14 @@ const messageView = createMessageView({
   normType,
   existingFullImage,
   existingImage,
+  existingFlexImage,
   mediaDest,
   thumbDest,
   isValidAudioFile,
   uiMediaPath,
   stickerDir,
 });
-const { previewLang, previewLine, extractFlex, forUiMessages } = messageView;
+const { previewLang, previewLine, forUiMessages } = messageView;
 
 const stickers = createStickerService({
   getClient: () => client,
@@ -1029,9 +1033,9 @@ async function refreshContactIndex(force = false) {
       for (const c of contacts ?? []) {
         const mid = String(c.mid ?? "");
         if (!mid) continue;
-        const type = String(c.type ?? "");
-        const kind = /BOT/i.test(type) ? "bot" : "dm";
-        const prevName = contactIndex.get(mid)?.name;
+        const previous = contactIndex.get(mid);
+        const kind = contactKind(mid, c, previous?.kind);
+        const prevName = previous?.name;
         const fresh = contactName(c, mid);
         contactIndex.set(mid, {
           name: fresh === mid && prevName ? prevName : fresh,
@@ -1046,11 +1050,10 @@ async function refreshContactIndex(force = false) {
       for (const mid of slice) {
         try {
           const c = await client.base.talk.getContact({ mid });
-          const type = String(c.type ?? "");
           contactIndex.set(mid, {
             name: contactName(c, mid),
             picturePath: c.picturePath ?? null,
-            kind: /BOT/i.test(type) ? "bot" : "dm",
+            kind: contactKind(mid, c, contactIndex.get(mid)?.kind),
             muted: !!(c as { notificationDisabled?: boolean })
               .notificationDisabled,
           });
@@ -1100,7 +1103,7 @@ async function fillMissingContactNames(ids: string[]) {
         contactIndex.set(mid, {
           name,
           picturePath: c.picturePath || prev?.picturePath || null,
-          kind: prev?.kind ?? (/BOT/i.test(String(c.type ?? "")) ? "bot" : "dm"),
+          kind: contactKind(mid, c, prev?.kind),
           muted: prev?.muted ?? false,
         });
         found++;
@@ -1365,7 +1368,11 @@ async function summarizeTalkMessage(
     }
   }
 
-  const flex = contentType === "FLEX" ? extractFlex(meta) : null;
+  const flex = contentType === "FLEX"
+    ? extractFlex(meta)
+    : contentType === "RICH"
+    ? extractRich(meta)
+    : null;
 
   // Unsent messages stay in history with UNSENT=true and no content.
   // SILENTLY_UNSENT means "unsend without a notice": the apps hide it.
@@ -1536,7 +1543,11 @@ async function summarizeRawMessage(
         r as { relatedMessageId?: unknown; messageRelationType?: unknown },
       ),
       stickerPackageId: meta.STKPKGID || null,
-      flex: contentType === "FLEX" ? extractFlex(meta) : null,
+      flex: contentType === "FLEX"
+        ? extractFlex(meta)
+        : contentType === "RICH"
+        ? extractRich(meta)
+        : null,
       durationMs: meta.DURATION ? Number(meta.DURATION) : null,
       needsMedia: contentType === "IMAGE" || contentType === "VIDEO" ||
         contentType === "STICKER" || contentType === "AUDIO",
@@ -2006,7 +2017,7 @@ async function resolveContactInfo(mid: string): Promise<{
     return cached ?? {
       name: mid,
       picturePath: null,
-      kind: mid.startsWith("c") ? "group" : "dm",
+      kind: contactKind(mid),
       muted: false,
     };
   }
@@ -2032,11 +2043,10 @@ async function resolveContactInfo(mid: string): Promise<{
   }
   try {
     const c = await client.base.talk.getContact({ mid });
-    const type = String(c.type ?? "");
     const info = {
       name: contactName(c, mid),
       picturePath: c.picturePath ?? null,
-      kind: /BOT/i.test(type) ? "bot" : mid.startsWith("c") ? "group" : "dm",
+      kind: contactKind(mid, c, cached?.kind),
       muted: !!(c as { notificationDisabled?: boolean }).notificationDisabled,
     };
     contactIndex.set(mid, info);
@@ -2046,7 +2056,7 @@ async function resolveContactInfo(mid: string): Promise<{
     return cached ?? {
       name: mid,
       picturePath: null,
-      kind: mid.startsWith("c") ? "group" : "dm",
+      kind: contactKind(mid),
       muted: false,
     };
   }
@@ -2550,6 +2560,11 @@ async function handle(req: Json) {
         else fail(id, "session_changed");
         break;
       }
+      case "flex_image": {
+        const path = await cacheFlexImage(params.url);
+        ok(id, { path });
+        break;
+      }
       case "link_preview": {
         const url = String(params.url ?? "");
         ok(id, { queued: true });
@@ -2728,6 +2743,9 @@ async function handle(req: Json) {
               mid?: string;
               displayName?: string;
               picturePath?: string;
+              type?: unknown;
+              capableBuddy?: boolean;
+              attributes?: unknown;
             }>;
           const contact = await findByUserId({ userid });
           const mid = contact?.mid;
@@ -2755,7 +2773,7 @@ async function handle(req: Json) {
           contactIndex.set(String(mid), {
             name: contact.displayName || userid,
             picturePath: contact.picturePath ?? null,
-            kind: "dm",
+            kind: contactKind(mid, contact, contactIndex.get(mid)?.kind),
             muted: false,
           });
           await saveDiskContacts();

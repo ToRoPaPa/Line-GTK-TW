@@ -1,5 +1,5 @@
 import { assertEquals } from "@std/assert";
-import { picturePathOf, profileUrl } from "../src/contacts.ts";
+import { contactKind, picturePathOf, profileUrl } from "../src/contacts.ts";
 import {
   coerceI64,
   formatCallHistory,
@@ -48,4 +48,15 @@ Deno.test("contact picture helpers normalize LINE paths", () => {
     profileUrl("https://example.test/photo"),
     "https://example.test/photo",
   );
+});
+
+Deno.test("official accounts can use an ordinary MID contact type", () => {
+  assertEquals(contactKind("u1", { type: "MID", attributes: 32 }), "bot");
+  assertEquals(contactKind("u1", { type: "MID", capableBuddy: true }), "bot");
+  assertEquals(contactKind("u1", { type: "MID", attributes: 33 }), "bot");
+  assertEquals(contactKind("u1", { type: "PROMOTION_BOT" }), "bot");
+  assertEquals(contactKind("u1", { type: "QRCODE", attributes: 0 }), "dm");
+  assertEquals(contactKind("u1", { type: "MID" }, "bot"), "bot");
+  assertEquals(contactKind("c1", { attributes: 32 }), "group");
+  assertEquals(contactKind("r1"), "group");
 });

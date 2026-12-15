@@ -2,6 +2,7 @@ import type { Client } from "@evex/linejs";
 import { join } from "@std/path";
 import { boundedDownload, IMAGE_MAX_BYTES } from "./safe_download.ts";
 import { profileUrl } from "./contacts.ts";
+import { flexImageUrl } from "./flex.ts";
 
 export type MediaCacheRuntime = {
   getClient: () => Client | null;
@@ -120,6 +121,65 @@ export function createMediaCache(runtime: MediaCacheRuntime) {
       console.error("[cacheUrl]", e);
       return null;
     }
+  }
+
+  const flexDownloads = new Map<string, Promise<string | null>>();
+  const activeFlexDownloads = new Set<Promise<string | null>>();
+
+  async function flexImagePath(url: string): Promise<string> {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(url),
+    );
+    const key = Array.from(
+      new Uint8Array(digest),
+      (byte) => byte.toString(16).padStart(2, "0"),
+    ).join("");
+    return join(mediaDir, `flex-${key}.img`);
+  }
+
+  async function existingFlexImage(value: unknown): Promise<string | null> {
+    const url = flexImageUrl(value);
+    return url ? await existingImage(await flexImagePath(url)) : null;
+  }
+
+  async function cacheFlexImage(value: unknown): Promise<string | null> {
+    const url = flexImageUrl(value);
+    if (!url) return null;
+    const dest = await flexImagePath(url);
+    // Disk hits can be served regardless of how many downloads are queued.
+    const cached = await existingImage(dest);
+    if (cached) return cached;
+    const pending = flexDownloads.get(url);
+    if (pending) return await pending;
+    if (flexDownloads.size >= 16) return null;
+
+    const job = (async () => {
+      while (activeFlexDownloads.size >= 4) {
+        await Promise.race(activeFlexDownloads);
+      }
+      const download = (async () => {
+        try {
+          const result = await boundedDownload(
+            url,
+            8 * 1024 * 1024,
+            5000,
+            (input, init) => fetch(input, { ...init, redirect: "error" }),
+          );
+          return result ? await writeImageFile(dest, result.bytes) : null;
+        } catch {
+          return null;
+        }
+      })();
+      activeFlexDownloads.add(download);
+      try {
+        return await download;
+      } finally {
+        activeFlexDownloads.delete(download);
+      }
+    })().finally(() => flexDownloads.delete(url));
+    flexDownloads.set(url, job);
+    return job;
   }
 
   async function avatarPathFor(
@@ -398,6 +458,8 @@ export function createMediaCache(runtime: MediaCacheRuntime) {
     existingImage,
     writeImageFile,
     cacheUrl,
+    cacheFlexImage,
+    existingFlexImage,
     avatarPathFor,
     mediaDest,
     fullDest,

@@ -13,7 +13,7 @@ import { isConnectionFailure, lineFetch } from "./line_fetch.ts";
 import { fetchMentionMembers, mentionMetadata } from "./mentions.ts";
 import type { CachePolicy } from "./cache_policy.ts";
 import type { MessageCache } from "./message_cache.ts";
-import { friendName, picturePathOf } from "./contacts.ts";
+import { contactKind, friendName, picturePathOf } from "./contacts.ts";
 import type { LineDevice } from "./auth.ts";
 
 type Json = Record<string, unknown>;
@@ -372,8 +372,11 @@ export function createCommandService(runtime: CommandRuntime) {
           byMid.set(mid, {
             mid,
             name: contactIndex.get(mid)?.name || mid,
-            kind: contactIndex.get(mid)?.kind ||
-              (mid.startsWith("c") ? "group" : "dm"),
+            kind: contactKind(
+              mid,
+              undefined,
+              contactIndex.get(mid)?.kind ?? prevRow?.kind,
+            ),
             avatarPath: await existingFile(join(avatarDir, `${mid}.jpg`)),
             picturePath: contactIndex.get(mid)?.picturePath ?? null,
             lastActivity: Number(
@@ -431,16 +434,19 @@ export function createCommandService(runtime: CommandRuntime) {
             const picturePath = picturePathOf(
               user as unknown as Record<string, unknown>,
             );
+            const previous = contactIndex.get(user.mid);
+            const kind = contactKind(user.mid, undefined, previous?.kind);
             contactIndex.set(user.mid, {
               name,
               picturePath,
-              kind: "dm",
-              muted: false,
+              kind,
+              muted: previous?.muted ?? false,
             });
             const prev = byMid.get(user.mid);
             if (prev) {
               prev.name = name;
               prev.picturePath = picturePath;
+              prev.kind = kind;
             }
           }
         } catch (e2) {

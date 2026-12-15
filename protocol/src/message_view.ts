@@ -1,5 +1,6 @@
 import { isMediaType } from "./messages.ts";
 import { join } from "@std/path";
+import type { FlexCard } from "./flex.ts";
 
 type Json = Record<string, unknown>;
 
@@ -7,6 +8,7 @@ export type MessageViewRuntime = {
   normType: (value: unknown) => string;
   existingFullImage: (id: string) => Promise<string | null>;
   existingImage: (path: string) => Promise<string | null>;
+  existingFlexImage: (url: string) => Promise<string | null>;
   mediaDest: (id: string, ext?: string) => string;
   thumbDest: (id: string) => string;
   isValidAudioFile: (path: string | null) => Promise<boolean>;
@@ -19,6 +21,7 @@ export function createMessageView(runtime: MessageViewRuntime) {
     normType,
     existingFullImage,
     existingImage,
+    existingFlexImage,
     mediaDest,
     thumbDest,
     isValidAudioFile,
@@ -109,58 +112,6 @@ export function createMessageView(runtime: MessageViewRuntime) {
     return `${who}: ${previewBody(msg)}`;
   }
 
-  function extractFlex(meta: Record<string, string>): Json | null {
-    const altText = meta.ALT_TEXT || "";
-    let root: unknown = null;
-    if (meta.FLEX_JSON) {
-      try {
-        root = JSON.parse(meta.FLEX_JSON);
-      } catch {
-        root = null;
-      }
-    }
-    const texts: string[] = [];
-    const actions: Json[] = [];
-    const seen = new Set<string>();
-
-    const walk = (node: unknown, depth = 0) => {
-      if (!node || depth > 12) return;
-      if (Array.isArray(node)) {
-        for (const n of node) walk(n, depth + 1);
-        return;
-      }
-      if (typeof node !== "object") return;
-      const o = node as Record<string, unknown>;
-      if (typeof o.text === "string" && o.text.trim()) {
-        const t = o.text.trim();
-        if (texts.length < 12 && !texts.includes(t)) texts.push(t);
-      }
-      if (o.action && typeof o.action === "object") {
-        const a = o.action as Record<string, unknown>;
-        const label = String(a.label || o.text || a.data || a.uri || "Action");
-        const kind = String(a.type || "postback").toLowerCase();
-        const data = a.data != null ? String(a.data) : null;
-        const uri = a.uri != null
-          ? String(a.uri)
-          : (a.url != null ? String(a.url) : null);
-        const key = `${kind}|${label}|${data || ""}|${uri || ""}`;
-        if (!seen.has(key) && actions.length < 24) {
-          seen.add(key);
-          actions.push({ label, kind, data, uri });
-        }
-      }
-      for (const v of Object.values(o)) walk(v, depth + 1);
-    };
-    walk(root);
-
-    if (!altText && !texts.length && !actions.length) return null;
-    return {
-      altText: altText || texts[0] || "Flex message",
-      texts: texts.slice(0, 8),
-      actions,
-    };
-  }
-
   /** Serve disk-cached stickers/thumbs immediately; only hydrate misses. */
   async function forUiMessages(messages: Json[]): Promise<Json[]> {
     return await Promise.all(messages.map(async (m) => {
@@ -211,6 +162,22 @@ export function createMessageView(runtime: MessageViewRuntime) {
         needsMedia = false;
       }
 
+      const flex = m.flex as FlexCard | null | undefined;
+      if (flex) {
+        const initialPage = flex.pages?.[0] ?? flex;
+        const paths = await Promise.all(
+          (initialPage.images ?? []).slice(0, 4).map(async ({ url }) =>
+            [url, await existingFlexImage(url)] as const
+          ),
+        );
+        return {
+          ...m,
+          imagePath,
+          audioPath,
+          needsMedia,
+          flexImagePaths: Object.fromEntries(paths.filter(([, path]) => path)),
+        };
+      }
       return { ...m, imagePath, audioPath, needsMedia };
     }));
   }
@@ -219,7 +186,6 @@ export function createMessageView(runtime: MessageViewRuntime) {
     previewBody,
     previewLang,
     previewLine,
-    extractFlex,
     forUiMessages,
   };
 }

@@ -8,6 +8,7 @@ mod composer_media;
 mod diagnostics;
 mod downloads;
 mod events;
+mod flex_cards;
 mod friends;
 mod login;
 mod media;
@@ -148,6 +149,7 @@ fn build_ui(app: &Application, repo_root: PathBuf, data_dir: PathBuf) -> Result<
         chat_list: shell.chat_list,
         message_list: shell.message_list,
         message_scroll: shell.message_scroll,
+        flex_previews: Rc::new(Default::default()),
         composer: shell.composer,
         composer_row: shell.composer_row,
         conversation: shell.conversation,
@@ -284,6 +286,7 @@ fn build_ui(app: &Application, repo_root: PathBuf, data_dir: PathBuf) -> Result<
     wire_composer_narrow(&state);
     wire_actions(&state);
     wire_scroll_pin(&state);
+    flex_cards::wire(&state);
     wire_notification_actions(&state);
     wire_reconnect_triggers(&state);
     sync_tray(&state);
@@ -1151,6 +1154,7 @@ fn send_current(state: &AppState) {
                     file_path: None,
                     duration_ms: None,
                     flex: None,
+                    flex_image_paths: Default::default(),
                     segments: None,
                     sender_name: None,
                     sender_avatar_path: None,
@@ -1297,6 +1301,17 @@ fn apply_ui_language(state: &AppState) {
         }
     }
     sync_discord_rpc(state);
+}
+
+async fn request_payload(
+    state: &AppState,
+    method: &str,
+    query: serde_json::Value,
+) -> Option<serde_json::Value> {
+    let id = state.sidecar.request(method, Some(query)).ok()?;
+    let (tx, rx) = async_channel::bounded(1);
+    state.pending.borrow_mut().insert(id, Pending::Payload(tx));
+    rx.recv().await.ok().flatten()
 }
 
 fn open_uri(url: &str) {

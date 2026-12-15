@@ -35,6 +35,7 @@ pub(super) struct AppState {
     pub chat_list: gtk::ListBox,
     pub message_list: virtual_list::VirtualMessageList,
     pub message_scroll: gtk::ScrolledWindow,
+    pub flex_previews: Rc<super::flex_cards::PreviewQueue>,
     pub composer: super::composer_input::ComposerInput,
     pub composer_row: gtk::Box,
     pub conversation: gtk::Box,
@@ -189,7 +190,7 @@ pub(super) struct PendingNotif {
 
 #[derive(Debug, Clone)]
 pub(super) enum Pending {
-    Library(async_channel::Sender<Option<serde_json::Value>>),
+    Payload(async_channel::Sender<Option<serde_json::Value>>),
     Login,
     ListChats,
     ListFriends,

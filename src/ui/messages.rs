@@ -6,7 +6,7 @@ pub(super) fn message_list_fingerprint(messages: &[MessageInfo]) -> (usize, Stri
     // Content too, not just ids: an unsent or edited message keeps its id.
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for m in messages {
-        (&m.id, &m.text, m.unsent, m.undecryptable).hash(&mut hasher);
+        (&m.id, &m.text, m.unsent, m.undecryptable, &m.flex).hash(&mut hasher);
     }
     let last = format!(
         "{}#{:x}",
@@ -867,7 +867,7 @@ pub(super) fn append_message(state: &AppState, msg: &MessageInfo, live: bool) {
         .unwrap_or(false);
 
     if let Some(flex) = msg.flex.as_ref() {
-        append_flex_card(state, &bubble, msg, flex);
+        flex_cards::append(state, &bubble, msg, flex);
     } else if is_audio {
         append_voice_card(state, &bubble, msg, has_audio);
     } else if is_file {
@@ -1764,6 +1764,7 @@ pub(super) fn attach_audio_to_slot(state: &AppState, message_id: &str, path: &st
         file_path: Some(path.to_string()),
         duration_ms,
         flex: None,
+        flex_image_paths: Default::default(),
         segments: None,
         sender_name: None,
         sender_avatar_path: None,
@@ -1859,108 +1860,6 @@ pub(super) fn filter_chats(state: &AppState, query: &str) {
             .unwrap_or(true);
         row.set_visible(visible);
         idx += 1;
-    }
-}
-
-pub(super) fn append_flex_card(
-    state: &AppState,
-    bubble: &gtk::Box,
-    msg: &MessageInfo,
-    flex: &crate::protocol::FlexInfo,
-) {
-    let card = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(6)
-        .css_classes(["line-flex-card"])
-        .build();
-
-    let title = if flex.alt_text.is_empty() {
-        msg.text.clone()
-    } else {
-        flex.alt_text.clone()
-    };
-    if !title.is_empty() {
-        card.append(
-            &gtk::Label::builder()
-                .label(&title)
-                .xalign(0.0)
-                .wrap(true)
-                .max_width_chars(40)
-                .css_classes(["line-flex-title"])
-                .build(),
-        );
-    }
-    for t in flex.texts.iter().take(6) {
-        if *t == title {
-            continue;
-        }
-        card.append(
-            &gtk::Label::builder()
-                .label(t)
-                .xalign(0.0)
-                .wrap(true)
-                .max_width_chars(40)
-                .css_classes(["dim-label"])
-                .build(),
-        );
-    }
-
-    for action in flex.actions.iter().take(12) {
-        let btn = gtk::Button::builder()
-            .label(&action.label)
-            .hexpand(true)
-            .css_classes(["line-flex-action"])
-            .build();
-        let state = state.clone();
-        let action = action.clone();
-        let msg_id = msg.id.clone();
-        let chat = state.current_chat.borrow().clone().unwrap_or_default();
-        btn.connect_clicked(move |_| {
-            handle_flex_action(&state, &chat, &msg_id, &action);
-        });
-        card.append(&btn);
-    }
-
-    bubble.append(&card);
-}
-
-pub(super) fn handle_flex_action(
-    state: &AppState,
-    chat_mid: &str,
-    message_id: &str,
-    action: &FlexAction,
-) {
-    let kind = action.kind.to_ascii_lowercase();
-    if (kind == "uri" || kind == "url")
-        && let Some(uri) = action.uri.as_deref()
-    {
-        open_uri(uri);
-        return;
-    }
-    if kind == "message" {
-        let text = action.data.clone().unwrap_or_else(|| action.label.clone());
-        if let Err(e) = state.sidecar.send_message(chat_mid, &text, None, &[]) {
-            toast(
-                state,
-                &crate::i18n::tf("send_failed", &[("error", &e.to_string())]),
-            );
-        }
-        return;
-    }
-    // postback / default
-    let data = action.data.clone().unwrap_or_else(|| action.label.clone());
-    match state
-        .sidecar
-        .send_postback(chat_mid, message_id, &data, action.uri.as_deref())
-    {
-        Ok(_) => toast(
-            state,
-            &crate::i18n::tf("action_sent", &[("label", &action.label)]),
-        ),
-        Err(e) => toast(
-            state,
-            &crate::i18n::tf("action_failed", &[("error", &e.to_string())]),
-        ),
     }
 }
 
@@ -2227,6 +2126,7 @@ pub(super) fn append_link_chips(state: &AppState, bubble: &gtk::Box, text: &str)
 pub(super) fn clear_messages(state: &AppState) {
     stop_voice_playback(state);
     state.message_list.clear();
+    state.flex_previews.clear();
     state.media_slots.borrow_mut().clear();
     state.media_msgs.borrow_mut().clear();
     state.receipt_slots.borrow_mut().clear();

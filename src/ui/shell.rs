@@ -993,6 +993,23 @@ pub fn load_css() {
             min-width: 180px;
         }
         .line-flex-title { font-weight: 700; }
+        .line-flex-image {
+            border-radius: 10px;
+            background: @card_bg_color;
+        }
+        button.line-flex-region {
+            padding: 0;
+            min-width: 0;
+            min-height: 0;
+            border: none;
+            border-radius: 6px;
+            background: transparent;
+            box-shadow: none;
+        }
+        button.line-flex-region:hover, button.line-flex-region:focus-visible {
+            background: alpha(white, 0.12);
+            box-shadow: inset 0 0 0 2px @accent_bg_color;
+        }
         .line-flex-action { margin-top: 4px; }
         .line-link-chip { margin-top: 4px; }
         textview.line-sticon-text, textview.line-sticon-text text { background: transparent; color: inherit; }

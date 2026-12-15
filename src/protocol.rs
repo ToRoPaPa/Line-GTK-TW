@@ -53,7 +53,7 @@ pub struct ChatInfo {
     pub muted: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Hash)]
 pub struct FlexAction {
     #[serde(default)]
     pub label: String,
@@ -65,7 +65,21 @@ pub struct FlexAction {
     pub uri: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Hash)]
+pub struct FlexRegion {
+    /// Left, top, width and height, in hundredths of a percent.
+    pub rect: [u16; 4],
+    pub action: FlexAction,
+}
+
+#[derive(Debug, Clone, Deserialize, Hash)]
+pub struct FlexImage {
+    pub url: String,
+    pub ratio: Option<[u16; 2]>,
+    pub regions: Vec<FlexRegion>,
+}
+
+#[derive(Debug, Clone, Deserialize, Hash)]
 pub struct FlexInfo {
     #[serde(rename = "altText", default)]
     pub alt_text: String,
@@ -73,6 +87,10 @@ pub struct FlexInfo {
     pub texts: Vec<String>,
     #[serde(default)]
     pub actions: Vec<FlexAction>,
+    #[serde(default)]
+    pub images: Vec<FlexImage>,
+    #[serde(default)]
+    pub pages: Vec<FlexInfo>,
 }
 
 /// One piece of a text message: plain text or a LINE emoji (sticon) image.
@@ -190,6 +208,8 @@ pub struct MessageInfo {
     pub duration_ms: Option<i64>,
     #[serde(default)]
     pub flex: Option<FlexInfo>,
+    #[serde(rename = "flexImagePaths", default)]
+    pub flex_image_paths: std::collections::HashMap<String, String>,
     #[serde(default)]
     pub segments: Option<Vec<TextSegment>>,
     /// Group chats: display name of the member who sent this message.

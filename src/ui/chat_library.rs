@@ -97,10 +97,7 @@ fn push(state: &AppState, nav: &NavigationView, title: &str, query: Value) {
 }
 
 async fn request(state: &AppState, query: Value) -> Option<Value> {
-    let id = state.sidecar.request("browse_chat", Some(query)).ok()?;
-    let (tx, rx) = async_channel::bounded(1);
-    state.pending.borrow_mut().insert(id, Pending::Library(tx));
-    rx.recv().await.ok().flatten()
+    request_payload(state, "browse_chat", query).await
 }
 
 fn action(state: &AppState, list: &gtk::Box, query: Value, label: &str) {
