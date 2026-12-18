@@ -719,6 +719,7 @@ export function createCommandService(runtime: CommandRuntime) {
     beforeId: string,
     beforeTime: number,
     rawLimit: unknown,
+    hydrate: boolean,
   ) {
     const client = runtime.getClient();
     if (!client) {
@@ -730,8 +731,8 @@ export function createCommandService(runtime: CommandRuntime) {
       return;
     }
     const limit = Math.min(Math.max(Number(rawLimit) || 40, 10), 100);
-    await dedupe(`older:${chatMid}:${beforeId}`, async () => {
-      try {
+    try {
+      const page = await dedupe(`older:${chatMid}:${beforeId}`, async () => {
         const raw = await client.base.talk.getPreviousMessagesV2WithRequest({
           request: {
             messageBoxId: chatMid,
@@ -758,16 +759,26 @@ export function createCommandService(runtime: CommandRuntime) {
           }
         }
         out.sort((a, b) => Number(a.createdTime) - Number(b.createdTime));
-        ok(id, {
-          chatMid,
+        return {
+          raw: out,
           messages: await forUiMessages(out),
-          hasMore: out.length > 0,
-        });
-        hydrateMedia(out, chatMid, { isolated: true });
-      } catch (e) {
-        fail(id, e instanceof Error ? e.message : String(e));
+          hydrated: false,
+        };
+      });
+      // The viewer and the chat can request the same page. They share the
+      // server lookup, and each request receives its own response.
+      ok(id, {
+        chatMid,
+        messages: page.messages,
+        hasMore: page.raw.length > 0,
+      });
+      if (hydrate && !page.hydrated) {
+        page.hydrated = true;
+        hydrateMedia(page.raw, chatMid, { isolated: true });
       }
-    });
+    } catch (e) {
+      fail(id, e instanceof Error ? e.message : String(e));
+    }
   }
 
   /** Group members for the @ picker; one lookup per group per 10 minutes. */

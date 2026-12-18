@@ -885,6 +885,11 @@ pub fn load_css() {
             background: @window_bg_color;
             padding: 0;
         }
+        .line-image-gallery-footer {
+            background: alpha(@headerbar_bg_color, 0.96);
+            border-top: 1px solid alpha(@borders, 0.45);
+            padding: 4px 12px;
+        }
         .line-media-viewer-scroll {
             background: @window_bg_color;
         }

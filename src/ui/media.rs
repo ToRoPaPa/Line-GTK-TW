@@ -140,6 +140,10 @@ pub(super) fn request_media_download(state: &AppState, msg: &MessageInfo, action
         toast(state, &crate::i18n::t("media_download_failed"));
         return;
     }
+    if action == "open_viewer" && msg.content_type.eq_ignore_ascii_case("image") {
+        image_gallery::open_chat(state, chat_mid, msg);
+        return;
+    }
     // Prefer freshest paths from hydrate / download cache.
     let msg = state
         .media_msgs
@@ -189,7 +193,7 @@ pub(super) fn finish_media_action(
     match action {
         "open_viewer" => open_media_viewer(state, path, content_type, suggest_name),
         "save_dialog" => save_media_as(state, path, suggest_name, content_type),
-        "save_as" => save_media_with(state, path, suggest_name, content_type, true),
+        "save_as" => save_media_with(state, &state.window, path, suggest_name, content_type, true),
         "reveal" => {
             gtk::FileLauncher::new(Some(&gio::File::for_path(path))).open_containing_folder(
                 Some(&state.window),
@@ -238,13 +242,21 @@ pub(super) fn copy_media_to_dest(state: &AppState, src: &str, dest: &std::path::
 }
 
 pub(super) fn save_media_as(state: &AppState, path: &str, suggest_name: &str, content_type: &str) {
-    save_media_with(state, path, suggest_name, content_type, false);
+    save_media_with(
+        state,
+        &state.window,
+        path,
+        suggest_name,
+        content_type,
+        false,
+    );
 }
 
 /// Save a media file: straight into the download folder, or through a save
 /// dialog when `always_ask` or the "ask every time" setting says so.
-fn save_media_with(
+pub(super) fn save_media_with(
     state: &AppState,
+    parent: &impl IsA<gtk::Window>,
     path: &str,
     suggest_name: &str,
     content_type: &str,
@@ -281,23 +293,19 @@ fn save_media_with(
     dialog.set_initial_folder(Some(&gio::File::for_path(&dest_dir)));
     let s = state.clone();
     let src = path.to_string();
-    dialog.save(
-        Some(&state.window),
-        None::<&gio::Cancellable>,
-        move |result| {
-            let Ok(file) = result else {
-                return;
-            };
-            let Some(dest) = file.path() else {
-                toast(&s, &crate::i18n::t("media_download_failed"));
-                return;
-            };
-            if let Some(parent) = dest.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            copy_media_to_dest(&s, &src, &dest);
-        },
-    );
+    dialog.save(Some(parent), None::<&gio::Cancellable>, move |result| {
+        let Ok(file) = result else {
+            return;
+        };
+        let Some(dest) = file.path() else {
+            toast(&s, &crate::i18n::t("media_download_failed"));
+            return;
+        };
+        if let Some(parent) = dest.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        copy_media_to_dest(&s, &src, &dest);
+    });
 }
 
 pub(super) fn wire_media_open_click(
@@ -311,7 +319,7 @@ pub(super) fn wire_media_open_click(
 
 /// Window size that fits the image: its own size when it fits, otherwise
 /// scaled down to 85% of the screen. Wide enough for the toolbar.
-fn image_window_size(state: &AppState, path: &str) -> (i32, i32) {
+pub(super) fn image_window_size(state: &AppState, path: &str) -> (i32, i32) {
     const TOOLBAR_H: f64 = 64.0;
     const MIN_W: f64 = 780.0;
     const MIN_H: f64 = 360.0;
@@ -334,52 +342,88 @@ fn image_window_size(state: &AppState, path: &str) -> (i32, i32) {
     (w.round() as i32, h.round() as i32)
 }
 
-pub(super) fn open_media_viewer(
-    state: &AppState,
-    path: &str,
-    content_type: &str,
-    suggest_name: &str,
-) {
-    let kind = viewer_kind_for(content_type, path, suggest_name);
-    let (def_w, def_h) = match kind {
-        ViewerKind::Video => (1100, 720),
-        ViewerKind::Image => image_window_size(state, path),
-        ViewerKind::Pdf | ViewerKind::Text => (920, 700),
-        _ => (720, 480),
-    };
+pub(super) struct MediaWindow {
+    pub win: gtk::Window,
+    pub root: gtk::Box,
+    pub title: gtk::Label,
+    pub bar: gtk::Box,
+    pub body: gtk::Box,
+}
 
-    let win = gtk::Window::builder()
-        .transient_for(&state.window)
-        .modal(true)
-        .title(crate::i18n::t("media_viewer_title"))
-        .default_width(def_w)
-        .default_height(def_h)
-        .css_classes(["line-media-viewer"])
-        .build();
+impl MediaWindow {
+    pub fn new(parent: &impl IsA<gtk::Window>, name: &str, (def_w, def_h): (i32, i32)) -> Self {
+        let win = gtk::Window::builder()
+            .transient_for(parent)
+            .destroy_with_parent(true)
+            .modal(true)
+            .title(crate::i18n::t("media_viewer_title"))
+            .default_width(def_w)
+            .default_height(def_h)
+            .css_classes(["line-media-viewer"])
+            .build();
 
-    let root = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(0)
-        .css_classes(["line-media-viewer-root"])
-        .build();
+        let root = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(0)
+            .css_classes(["line-media-viewer-root"])
+            .build();
 
-    let bar = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(6)
-        .margin_start(12)
-        .margin_end(12)
-        .margin_top(8)
-        .margin_bottom(8)
-        .css_classes(["line-media-viewer-bar"])
-        .build();
-    let title = gtk::Label::builder()
-        .label(suggest_name)
-        .hexpand(true)
-        .xalign(0.0)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .css_classes(["heading"])
-        .build();
+        let bar = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(6)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(8)
+            .margin_bottom(8)
+            .css_classes(["line-media-viewer-bar"])
+            .build();
+        let title = gtk::Label::builder()
+            .label(name)
+            .hexpand(true)
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["heading"])
+            .build();
 
+        bar.append(&title);
+
+        let body = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .hexpand(true)
+            .vexpand(true)
+            .halign(gtk::Align::Fill)
+            .valign(gtk::Align::Fill)
+            .css_classes(["line-media-viewer-body"])
+            .build();
+
+        root.append(&bar);
+        root.append(&body);
+        win.set_child(Some(&root));
+
+        let keys = gtk::EventControllerKey::new();
+        let window = win.downgrade();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape
+                && let Some(window) = window.upgrade()
+            {
+                window.close();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        win.add_controller(keys);
+
+        Self {
+            win,
+            root,
+            title,
+            bar,
+            body,
+        }
+    }
+}
+
+pub(super) fn viewer_file_buttons() -> (gtk::Button, gtk::Button) {
     let open_ext = gtk::Button::builder()
         .icon_name("document-open-symbolic")
         .tooltip_text(crate::i18n::t("media_open_externally"))
@@ -390,83 +434,58 @@ pub(super) fn open_media_viewer(
         .tooltip_text(crate::i18n::t("media_download"))
         .css_classes(["flat", "circular"])
         .build();
-    bar.append(&title);
+    (open_ext, dl)
+}
 
-    let body = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .hexpand(true)
-        .vexpand(true)
-        .halign(gtk::Align::Fill)
-        .valign(gtk::Align::Fill)
-        .css_classes(["line-media-viewer-body"])
-        .build();
+pub(super) fn open_media_viewer(
+    state: &AppState,
+    path: &str,
+    content_type: &str,
+    suggest_name: &str,
+) {
+    let kind = viewer_kind_for(content_type, path, suggest_name);
+    let size = match kind {
+        ViewerKind::Video => (1100, 720),
+        ViewerKind::Image => image_window_size(state, path),
+        ViewerKind::Pdf | ViewerKind::Text => (920, 700),
+        _ => (720, 480),
+    };
+    let MediaWindow { win, bar, body, .. } = MediaWindow::new(&state.window, suggest_name, size);
 
     match kind {
-        ViewerKind::Video => {
-            append_gpu_video_viewer(&body, path);
-        }
+        ViewerKind::Video => append_gpu_video_viewer(&body, path),
         ViewerKind::Image => {
-            append_image_viewer(state, &bar, &body, path, &win);
+            if let Some(pixbuf) = crate::sticker_anim::safe_image_info(path)
+                .and_then(|_| Pixbuf::from_file(path).ok())
+            {
+                append_image_viewer(state, &bar, &body, path, &win, pixbuf, Default::default());
+            } else {
+                body.append(&gtk::Label::new(Some(&crate::i18n::t(
+                    "media_unsupported_preview",
+                ))));
+            }
         }
-        ViewerKind::Pdf => {
-            append_pdf_viewer(&body, path, suggest_name);
-        }
-        ViewerKind::Text => {
-            append_text_viewer(&body, path);
-        }
-        ViewerKind::Audio => {
-            append_audio_viewer(state, &body, path);
-        }
-        ViewerKind::Generic => {
-            append_generic_file_viewer(&body, path, suggest_name);
-        }
+        ViewerKind::Pdf => append_pdf_viewer(&body, path, suggest_name),
+        ViewerKind::Text => append_text_viewer(&body, path),
+        ViewerKind::Audio => append_audio_viewer(state, &body, path),
+        ViewerKind::Generic => append_generic_file_viewer(&body, path, suggest_name),
     }
 
+    let (open_ext, dl) = viewer_file_buttons();
     bar.append(&open_ext);
     bar.append(&dl);
-    root.append(&bar);
-    root.append(&body);
-    win.set_child(Some(&root));
-
-    // Esc closes, like the window's own close button.
-    {
-        let keys = gtk::EventControllerKey::new();
-        let w = win.clone();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if key == gdk::Key::Escape {
-                w.close();
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-        win.add_controller(keys);
-    }
-    {
-        let path = path.to_string();
-        open_ext.connect_clicked(move |_| {
-            open_path_externally(&path);
-        });
-    }
-    {
-        let s = state.clone();
-        let path = path.to_string();
-        let name = suggest_name.to_string();
-        let ct = content_type.to_string();
-        dl.connect_clicked(move |_| {
-            save_media_as(&s, &path, &name, &ct);
-        });
-    }
-
-    let controller = gtk::EventControllerKey::new();
-    let w = win.clone();
-    controller.connect_key_pressed(move |_, key, _, _| {
-        if key == gtk::gdk::Key::Escape {
-            w.close();
-            return glib::Propagation::Stop;
+    let file = path.to_string();
+    open_ext.connect_clicked(move |_| open_path_externally(&file));
+    let s = state.clone();
+    let file = path.to_string();
+    let name = suggest_name.to_string();
+    let ct = content_type.to_string();
+    let window = win.downgrade();
+    dl.connect_clicked(move |_| {
+        if let Some(window) = window.upgrade() {
+            save_media_with(&s, &window, &file, &name, &ct, false);
         }
-        glib::Propagation::Proceed
     });
-    win.add_controller(controller);
     win.present();
 }
 
@@ -653,32 +672,23 @@ pub(super) fn append_gpu_video_viewer(body: &gtk::Box, path: &str) {
     stream.play();
 }
 
+pub(super) struct Stroke {
+    color: (f64, f64, f64, f64),
+    width: f64,
+    points: Vec<(f64, f64)>,
+}
+
+pub(super) type ImageStrokes = Rc<RefCell<Vec<Stroke>>>;
+
 pub(super) fn append_image_viewer(
     state: &AppState,
     bar: &gtk::Box,
     body: &gtk::Box,
     path: &str,
     win: &gtk::Window,
+    base_pixbuf: Pixbuf,
+    strokes: ImageStrokes,
 ) {
-    #[derive(Clone)]
-    struct Stroke {
-        color: (f64, f64, f64, f64),
-        width: f64,
-        points: Vec<(f64, f64)>,
-    }
-
-    let decoded = crate::sticker_anim::safe_image_info(path)
-        .and_then(|_| gdk_pixbuf::Pixbuf::from_file(path).ok());
-    let Some(base_pixbuf) = decoded else {
-        let label = gtk::Label::builder()
-            .label(crate::i18n::t("media_unsupported_preview"))
-            .css_classes(["dim-label"])
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .build();
-        body.append(&label);
-        return;
-    };
     let nat_w = base_pixbuf.width().max(1);
     let nat_h = base_pixbuf.height().max(1);
 
@@ -690,7 +700,6 @@ pub(super) fn append_image_viewer(
     let pixbuf = Rc::new(base_pixbuf);
     // Reused viewport-sized buffer so pan/zoom never reallocates every frame.
     let scratch = Rc::new(RefCell::new(None::<gdk_pixbuf::Pixbuf>));
-    let strokes = Rc::new(RefCell::new(Vec::<Stroke>::new()));
     let draw_mode = Rc::new(RefCell::new(false));
     let brush_color = Rc::new(RefCell::new((0.90_f64, 0.22, 0.21, 1.0)));
     let brush_width = Rc::new(RefCell::new(6.0_f64));
@@ -870,8 +879,9 @@ pub(super) fn append_image_viewer(
     let fit_to_area = {
         let zoom = zoom.clone();
         let offset = offset.clone();
-        let area = area.clone();
+        let area = area.downgrade();
         Rc::new(move || {
+            let Some(area) = area.upgrade() else { return };
             let aw = area.width().max(1) as f64;
             let ah = area.height().max(1) as f64;
             let z = (aw / nat_w as f64).min(ah / nat_h as f64).clamp(0.05, 1.0);
@@ -884,9 +894,10 @@ pub(super) fn append_image_viewer(
     let zoom_at = {
         let zoom = zoom.clone();
         let offset = offset.clone();
-        let area = area.clone();
+        let area = area.downgrade();
         let fast_paint = fast_paint.clone();
         Rc::new(move |factor: f64, pivot_x: f64, pivot_y: f64, fast: bool| {
+            let Some(area) = area.upgrade() else { return };
             let old = (*zoom.borrow()).max(0.01);
             let new_z = (old * factor).clamp(0.05, 16.0);
             if (new_z - old).abs() < f64::EPSILON {
@@ -949,15 +960,20 @@ pub(super) fn append_image_viewer(
     }
 
     let refresh_edit_btns = {
-        let undo_btn = undo_btn.clone();
-        let clear_btn = clear_btn.clone();
+        let undo = undo_btn.downgrade();
+        let clear = clear_btn.downgrade();
         let strokes = strokes.clone();
         Rc::new(move || {
-            let n = strokes.borrow().len();
-            undo_btn.set_sensitive(n > 0);
-            clear_btn.set_sensitive(n > 0);
+            let has_strokes = !strokes.borrow().is_empty();
+            if let Some(button) = undo.upgrade() {
+                button.set_sensitive(has_strokes);
+            }
+            if let Some(button) = clear.upgrade() {
+                button.set_sensitive(has_strokes);
+            }
         })
     };
+    refresh_edit_btns();
 
     {
         let draw_mode = draw_mode.clone();
@@ -1017,7 +1033,7 @@ pub(super) fn append_image_viewer(
     }
     {
         let s = state.clone();
-        let win = win.clone();
+        let win = win.downgrade();
         let pixbuf = pixbuf.clone();
         let strokes = strokes.clone();
         let src_path = path.to_string();
@@ -1041,7 +1057,9 @@ pub(super) fn append_image_viewer(
                     }
                 }
             };
-            if send_local_image_file(&s, &out) {
+            if send_local_image_file(&s, &out)
+                && let Some(win) = win.upgrade()
+            {
                 win.close();
             }
         });
@@ -1068,17 +1086,18 @@ pub(super) fn append_image_viewer(
     {
         let zoom_at = zoom_at.clone();
         let offset = offset.clone();
-        let area = area.clone();
+        let area = area.downgrade();
         let fast_paint = fast_paint.clone();
         let pointer = pointer.clone();
         scroll_ctl.connect_scroll(move |ctl, dx, dy| {
+            let Some(area) = area.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
             let state = ctl.current_event_state();
             let shift = state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
             if !shift && dy != 0.0 {
-                let (px, py) = (*pointer.borrow()).unwrap_or((
-                    area.width() as f64 * 0.5,
-                    area.height() as f64 * 0.5,
-                ));
+                let (px, py) = (*pointer.borrow())
+                    .unwrap_or((area.width() as f64 * 0.5, area.height() as f64 * 0.5));
                 let factor = if dy < 0.0 {
                     1.15
                 } else if dy > 0.0 {
@@ -1096,7 +1115,11 @@ pub(super) fn append_image_viewer(
                 return glib::Propagation::Stop;
             }
             // Pan: Shift+wheel moves sideways, as in most viewers.
-            let (dx, dy) = if shift && dx == 0.0 { (dy, 0.0) } else { (dx, dy) };
+            let (dx, dy) = if shift && dx == 0.0 {
+                (dy, 0.0)
+            } else {
+                (dx, dy)
+            };
             let mut off = offset.borrow_mut();
             off.0 -= dx * 48.0;
             off.1 -= dy * 48.0;
@@ -1118,9 +1141,10 @@ pub(super) fn append_image_viewer(
         let brush_color = brush_color.clone();
         let brush_width = brush_width.clone();
         let zoom = zoom.clone();
-        let area = area.clone();
+        let area = area.downgrade();
         let fast_paint = fast_paint.clone();
         drag.connect_drag_begin(move |gesture, x, y| {
+            let Some(area) = area.upgrade() else { return };
             if *draw_mode.borrow() {
                 let z = (*zoom.borrow()).max(0.01);
                 let (ox, oy) = *offset.borrow();
@@ -1146,8 +1170,9 @@ pub(super) fn append_image_viewer(
         let offset = offset.clone();
         let active_stroke = active_stroke.clone();
         let zoom = zoom.clone();
-        let area = area.clone();
+        let area = area.downgrade();
         drag.connect_drag_update(move |gesture, _x, _y| {
+            let Some(area) = area.upgrade() else { return };
             let Some((dx, dy)) = gesture.offset() else {
                 return;
             };
@@ -1172,10 +1197,11 @@ pub(super) fn append_image_viewer(
         let draw_mode = draw_mode.clone();
         let active_stroke = active_stroke.clone();
         let strokes = strokes.clone();
-        let area = area.clone();
+        let area = area.downgrade();
         let refresh = refresh_edit_btns.clone();
         let fast_paint = fast_paint.clone();
         drag.connect_drag_end(move |_, _x, _y| {
+            let Some(area) = area.upgrade() else { return };
             if *draw_mode.borrow() {
                 if let Some(stroke) = active_stroke.borrow_mut().take()
                     && !stroke.points.is_empty()

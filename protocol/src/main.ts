@@ -2493,6 +2493,7 @@ async function handle(req: Json) {
           String(params.beforeId ?? ""),
           Number(params.beforeTime ?? 0),
           params.limit,
+          params.hydrate !== false,
         );
         break;
       case "fetch_messages":

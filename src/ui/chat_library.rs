@@ -1,5 +1,6 @@
 //! Read-only, chat-scoped notes and albums. Each page owns its pagination
 //! controls. Late responses cannot populate another room or a popped page.
+use super::image_gallery::{AlbumPhotos, album_media_query};
 use super::*;
 use crate::i18n::{t, tf};
 use libadwaita::{NavigationPage, NavigationView};
@@ -90,9 +91,11 @@ fn push(state: &AppState, nav: &NavigationView, title: &str, query: Value) {
                 .build(),
         );
         request["kind"] = json!("comments");
-        load(state, &list, request);
+        load(state, &list, request, None);
     } else {
-        load(state, &list, query);
+        let album = (query["kind"] == "photos")
+            .then(|| Rc::new(RefCell::new(AlbumPhotos::new(query.clone()))));
+        load(state, &list, query, album);
     }
 }
 
@@ -100,7 +103,13 @@ async fn request(state: &AppState, query: Value) -> Option<Value> {
     request_payload(state, "browse_chat", query).await
 }
 
-fn action(state: &AppState, list: &gtk::Box, query: Value, label: &str) {
+fn action(
+    state: &AppState,
+    list: &gtk::Box,
+    query: Value,
+    label: &str,
+    album: Option<Rc<RefCell<AlbumPhotos>>>,
+) {
     let btn = gtk::Button::builder()
         .label(label)
         .halign(gtk::Align::Center)
@@ -109,13 +118,18 @@ fn action(state: &AppState, list: &gtk::Box, query: Value, label: &str) {
     btn.connect_clicked(move |b| {
         if let Some(parent) = b.parent().and_downcast::<gtk::Box>() {
             parent.remove(b);
-            load(&s, &parent, query.clone());
+            load(&s, &parent, query.clone(), album.clone());
         }
     });
     list.append(&btn);
 }
 
-fn load(state: &AppState, list: &gtk::Box, mut query: Value) {
+fn load(
+    state: &AppState,
+    list: &gtk::Box,
+    mut query: Value,
+    album: Option<Rc<RefCell<AlbumPhotos>>>,
+) {
     let spinner = gtk::Spinner::builder().spinning(true).build();
     list.append(&spinner);
     let weak = list.downgrade();
@@ -125,7 +139,7 @@ fn load(state: &AppState, list: &gtk::Box, mut query: Value) {
         let Some(list) = weak.upgrade() else { return };
         list.remove(&spinner);
         let Some(page) = response else {
-            action(&s, &list, query, &t("library_error"));
+            action(&s, &list, query, &t("library_error"), album);
             return;
         };
         let kind = query["kind"].as_str().unwrap_or_default();
@@ -134,15 +148,22 @@ fn load(state: &AppState, list: &gtk::Box, mut query: Value) {
             .map(Vec::as_slice)
             .unwrap_or_default();
         if kind == "photos" {
-            gallery(&s, &list, &query, items);
+            gallery(&s, &list, &query, items, album.as_ref());
         } else {
             for item in items {
                 append_item(&s, &list, &query, item);
             }
         }
-        if let Some(next) = page["next"].as_str().filter(|v| !v.is_empty()) {
+        let next = match &album {
+            Some(album) => album.borrow_mut().set_next(&page["next"]),
+            None => page["next"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned),
+        };
+        if let Some(next) = next {
             query["cursor"] = json!(next);
-            action(&s, &list, query, &t("library_more"));
+            action(&s, &list, query, &t("library_more"), album);
         } else if items.is_empty()
             && (list.first_child().is_none() || (kind == "comments" && query["cursor"].is_null()))
         {
@@ -271,13 +292,19 @@ fn append_item(state: &AppState, list: &gtk::Box, query: &Value, item: &Value) {
         list.append(&card);
         if let Some(images) = item["images"].as_array() {
             let photos: Vec<_> = images.iter().map(|oid| json!({"oid":oid})).collect();
-            gallery(state, list, query, &photos);
+            gallery(state, list, query, &photos, None);
         }
         list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     }
 }
 
-fn gallery(state: &AppState, list: &gtk::Box, query: &Value, items: &[Value]) {
+fn gallery(
+    state: &AppState,
+    list: &gtk::Box,
+    query: &Value,
+    items: &[Value],
+    album: Option<&Rc<RefCell<AlbumPhotos>>>,
+) {
     if items.is_empty() {
         return;
     }
@@ -293,7 +320,18 @@ fn gallery(state: &AppState, list: &gtk::Box, query: &Value, items: &[Value]) {
     list.append(&grid);
     let mut previews = Vec::new();
     for item in items {
-        let video = item["video"].as_bool().unwrap_or(false);
+        let video = item["video"] == true;
+        let Some(id) = item["oid"].as_str().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let album_photo = if let Some(album) = album.filter(|_| !video) {
+            let Some(photo) = album.borrow_mut().include(id) else {
+                continue;
+            };
+            Some((album, photo))
+        } else {
+            None
+        };
         let btn = gtk::Button::builder()
             .width_request(130)
             .height_request(180)
@@ -301,21 +339,48 @@ fn gallery(state: &AppState, list: &gtk::Box, query: &Value, items: &[Value]) {
             .css_classes(["flat", "library-photo"])
             .build();
         grid.insert(&btn, -1);
-        let q = json!({"kind":"media","source":query["kind"],"chat":query["chat"],"id":query["id"],"oid":item["oid"],"video":video});
+        let q = album_media_query(query, id, video);
         if video {
             btn.set_icon_name("media-playback-start-symbolic");
             wire_media(state, &btn, q);
         } else {
-            btn.set_sensitive(false);
             btn.set_child(Some(&gtk::Spinner::builder().spinning(true).build()));
-            previews.push((btn.downgrade(), q));
+            if let Some((album, photo)) = album_photo {
+                let album = album.clone();
+                let selected = photo.clone();
+                let s = state.clone();
+                btn.set_tooltip_text(Some(&t("media_open_image")));
+                btn.connect_clicked(move |button| {
+                    if let Some(parent) = button.root().and_downcast::<gtk::Window>() {
+                        album.borrow().open(&s, &parent, &selected);
+                    }
+                });
+                previews.push((btn.downgrade(), q, Some(photo)));
+            } else {
+                btn.set_sensitive(false);
+                previews.push((btn.downgrade(), q, None));
+            }
         }
     }
     // Load one image at a time. Videos are only fetched on click.
     let s = state.clone();
     glib::spawn_future_local(async move {
-        for (weak, q) in previews {
+        for (weak, q, album_photo) in previews {
             let Some(btn) = weak.upgrade() else { break };
+            if let Some(photo) = album_photo {
+                let path = match photo.cached_path() {
+                    Some(path) => Some(path),
+                    None => library_media_path(&s, &q).await,
+                };
+                if let Some(path) = path {
+                    photo.remember_path(&path);
+                    if show_photo_thumbnail(&btn, &path).await {
+                        continue;
+                    }
+                }
+                btn.set_icon_name("image-missing-symbolic");
+                continue;
+            }
             if !show_media(&s, &btn, &q).await {
                 btn.set_icon_name("view-refresh-symbolic");
                 btn.set_tooltip_text(Some(&t("library_error")));
@@ -347,11 +412,29 @@ fn wire_media(state: &AppState, btn: &gtk::Button, q: Value) {
     *handler.borrow_mut() = Some(id);
 }
 
-async fn show_media(state: &AppState, btn: &gtk::Button, q: &Value) -> bool {
-    let Some(result) = request(state, q.clone()).await else {
+async fn library_media_path(state: &AppState, query: &Value) -> Option<String> {
+    let result = request(state, query.clone()).await?;
+    result["path"].as_str().map(str::to_owned)
+}
+
+async fn show_photo_thumbnail(btn: &gtk::Button, path: &str) -> bool {
+    let file = path.to_owned();
+    let Ok(Some(frames)) =
+        gio::spawn_blocking(move || crate::sticker_anim::load_scaled(&file, 360, false)).await
+    else {
         return false;
     };
-    let Some(path) = result["path"].as_str().map(String::from) else {
+    let pic = gtk::Picture::builder()
+        .content_fit(gtk::ContentFit::Cover)
+        .can_shrink(true)
+        .build();
+    apply_frames_to_picture(&pic, frames, false);
+    btn.set_child(Some(&pic));
+    true
+}
+
+async fn show_media(state: &AppState, btn: &gtk::Button, q: &Value) -> bool {
+    let Some(path) = library_media_path(state, q).await else {
         return false;
     };
     let video = q["video"] == true;
@@ -360,19 +443,8 @@ async fn show_media(state: &AppState, btn: &gtk::Button, q: &Value) -> bool {
     } else {
         ("IMAGE", "photo.jpg")
     };
-    if !video {
-        let file = path.clone();
-        let Ok(Some(frames)) =
-            gio::spawn_blocking(move || crate::sticker_anim::load_scaled(&file, 360, false)).await
-        else {
-            return false;
-        };
-        let pic = gtk::Picture::builder()
-            .content_fit(gtk::ContentFit::Cover)
-            .can_shrink(true)
-            .build();
-        apply_frames_to_picture(&pic, frames, false);
-        btn.set_child(Some(&pic));
+    if !video && !show_photo_thumbnail(btn, &path).await {
+        return false;
     }
     if btn.root().is_none() {
         return false;

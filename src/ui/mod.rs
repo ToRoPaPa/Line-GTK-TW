@@ -10,6 +10,7 @@ mod downloads;
 mod events;
 mod flex_cards;
 mod friends;
+mod image_gallery;
 mod login;
 mod media;
 mod mentions;
