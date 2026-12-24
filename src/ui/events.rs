@@ -345,14 +345,7 @@ pub(super) fn handle_event(state: &AppState, ev: ProtocolEvent) {
                 attach_texture_async(img, avatar_path.clone(), 72);
             }
             if let Some(ui) = state.friends_ui.borrow().as_ref() {
-                if let Some(img) = ui.avatars.borrow().get(&mid).cloned()
-                    && std::path::Path::new(&avatar_path).exists()
-                {
-                    attach_texture_async(img, avatar_path.clone(), 80);
-                }
-                if let Some(f) = ui.friends.borrow_mut().iter_mut().find(|c| c.mid == mid) {
-                    f.avatar_path = Some(avatar_path.clone());
-                }
+                ui.avatar_ready(&mid, &avatar_path);
             }
             if let Some(chat) = state.chats.borrow_mut().iter_mut().find(|c| c.mid == mid) {
                 chat.avatar_path = Some(avatar_path);
@@ -580,7 +573,7 @@ pub(super) fn handle_event(state: &AppState, ev: ProtocolEvent) {
             let pending = state.pending.borrow_mut().remove(&id);
             if !ok {
                 if let Some(Pending::Payload(tx)) = &pending {
-                    let _ = tx.try_send(None);
+                    let _ = tx.try_send(Err(error.unwrap_or_default()));
                     return;
                 }
                 if matches!(pending, Some(Pending::Login)) && *state.restarting.borrow() {
@@ -691,7 +684,7 @@ pub(super) fn handle_event(state: &AppState, ev: ProtocolEvent) {
             }
             match pending {
                 Some(Pending::Payload(tx)) => {
-                    let _ = tx.try_send(Some(result));
+                    let _ = tx.try_send(Ok(result));
                 }
                 Some(Pending::Login) => on_logged_in(state, &result),
                 Some(Pending::ListChats) => {

@@ -82,7 +82,7 @@ pub(super) fn open(state: &AppState, mid: &str, name: &str) {
     let d = dialog.clone();
     message.connect_clicked(move |_| {
         d.close();
-        message_user(&s, &m, &n);
+        message_user(&s, &m, &n, None);
     });
     dialog.connect_closed(|_| {
         OPEN.with(|c| c.borrow_mut().take());
@@ -129,14 +129,14 @@ pub(super) fn open(state: &AppState, mid: &str, name: &str) {
 }
 
 /// Open the chat with this user, adding it to the list if there is none yet.
-fn message_user(state: &AppState, mid: &str, name: &str) {
+pub(super) fn message_user(state: &AppState, mid: &str, name: &str, avatar_path: Option<String>) {
     let chat = state.chats.borrow().iter().find(|c| c.mid == mid).cloned();
     let chat = chat.unwrap_or_else(|| {
         let chat = ChatInfo {
             mid: mid.to_string(),
             name: name.to_string(),
             kind: "dm".into(),
-            avatar_path: None,
+            avatar_path,
             last_activity: 0,
             unread: 0,
             preview: String::new(),

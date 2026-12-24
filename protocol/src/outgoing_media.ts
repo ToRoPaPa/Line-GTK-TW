@@ -400,7 +400,11 @@ export function createOutgoingMedia(runtime: OutgoingMediaRuntime) {
         durationMs: opts.durationMs,
       });
       report(0.92, "Finishing…");
-      return sent as { id?: unknown; createdTime?: unknown; contentType?: unknown };
+      return sent as {
+        id?: unknown;
+        createdTime?: unknown;
+        contentType?: unknown;
+      };
     }
     const typeSet: Record<MediaOType, [string, number]> = {
       image: ["emi", 1],

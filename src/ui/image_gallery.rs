@@ -577,7 +577,7 @@ impl Gallery {
                     .photos
                     .borrow_mut()
                     .iter_mut()
-                    .find(|entry| entry.id() == &msg.id)
+                    .find(|entry| entry.id() == msg.id)
                 {
                     entry.file_path = Some(path.clone());
                 }

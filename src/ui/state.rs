@@ -190,7 +190,7 @@ pub(super) struct PendingNotif {
 
 #[derive(Debug, Clone)]
 pub(super) enum Pending {
-    Payload(async_channel::Sender<Option<serde_json::Value>>),
+    Payload(async_channel::Sender<Result<serde_json::Value, String>>),
     Login,
     ListChats,
     ListFriends,

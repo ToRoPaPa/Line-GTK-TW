@@ -14,6 +14,13 @@ import { AuthStore, LineDevice } from "./auth.ts";
 import { CachePolicy, policyFor } from "./cache_policy.ts";
 import { contactKind, picturePathOf, profileUrl } from "./contacts.ts";
 import {
+  addFoundFriend,
+  findFriend,
+  friendErrorCode,
+  type FriendSearchBy,
+  relationOf,
+} from "./friend_search.ts";
+import {
   coerceI64,
   formatCallHistory,
   normalizeRaw,
@@ -303,6 +310,11 @@ const contactIndex = new Map<
   string,
   { name: string; picturePath: string | null; kind: string; muted: boolean }
 >();
+/**
+ * Who is a friend. contactIndex also holds group members and people we only
+ * chat with. Null until LINE has told us (or an older cache was loaded).
+ */
+let friendMids: Set<string> | null = null;
 const mediaEpoch = new Map<string, number>();
 type BoxCursor = {
   messageId: bigint | number;
@@ -941,6 +953,7 @@ async function loadDiskContacts() {
         muted: !!c.muted,
       });
     }
+    if (Array.isArray(raw.friends)) friendMids = new Set(raw.friends);
     const at = Number(raw.at || 0);
     if (Number.isFinite(at) && at > 0) contactsAt = at;
   } catch { /* miss */ }
@@ -953,7 +966,11 @@ async function saveDiskContacts() {
   > = {};
   for (const [mid, c] of contactIndex) contacts[mid] = c;
   try {
-    await atomicWriteJson(contactCachePath, { at: Date.now(), contacts });
+    await atomicWriteJson(contactCachePath, {
+      at: Date.now(),
+      contacts,
+      ...(friendMids && { friends: [...friendMids] }),
+    });
   } catch (error) {
     console.error("[contacts-cache]", error);
   }
@@ -1001,6 +1018,12 @@ async function saveDiskMessages(chatMid: string, messages: Json[]) {
 }
 
 let contactsAt = 0;
+/**
+ * Cached names that are only mids are worth one early refresh. Some accounts
+ * (deleted ones) never get a name, so asking on every call would refetch the
+ * whole contact list each time the chat list refreshes.
+ */
+let retriedNameless = false;
 
 async function refreshContactIndex(force = false) {
   if (!client) return;
@@ -1008,11 +1031,16 @@ async function refreshContactIndex(force = false) {
     !force &&
     Date.now() - contactsAt < cachePolicy().contactsRefresh &&
     contactIndex.size > 0 &&
-    ![...contactIndex].some(([mid, c]) => mid.startsWith("u") && c.name === mid)
+    friendMids &&
+    (retriedNameless ||
+      ![...contactIndex].some(([mid, c]) =>
+        mid.startsWith("u") && c.name === mid
+      ))
   ) {
     return;
   }
   const ids: string[] = await client.base.talk.getAllContactIds({});
+  friendMids = new Set(ids);
   // Include open message boxes so bots/OA resolve even if not in the friend list.
   try {
     const boxes = await client.base.talk.getMessageBoxes({
@@ -1064,13 +1092,17 @@ async function refreshContactIndex(force = false) {
     }
   }
   await fillMissingContactNames(ids);
+  retriedNameless = true;
   contactsAt = Date.now();
   await saveDiskContacts();
 }
 
 /** The name LINE shows for a contact: the nickname we gave them, else theirs. */
 function contactName(
-  c: { displayName?: string; displayNameOverridden?: string } | null | undefined,
+  c:
+    | { displayName?: string; displayNameOverridden?: string }
+    | null
+    | undefined,
   mid: string,
 ): string {
   const pick = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -1122,7 +1154,10 @@ async function fillMissingContactNames(ids: string[]) {
 const sealedNames = new Map<string, string>();
 
 /** The name of a sealed file message, from its encrypted payload. */
-async function sealedFileName(id: string, raw: unknown): Promise<string | null> {
+async function sealedFileName(
+  id: string,
+  raw: unknown,
+): Promise<string | null> {
   const known = sealedNames.get(id);
   if (known) return known;
   const msg = raw as { chunks?: unknown[] } | null;
@@ -1142,7 +1177,11 @@ async function sealedFileName(id: string, raw: unknown): Promise<string | null> 
   }
 }
 
-function describePost(meta: Record<string, string>, text: string, from: unknown) {
+function describePost(
+  meta: Record<string, string>,
+  text: string,
+  from: unknown,
+) {
   return postNotification(
     meta,
     text,
@@ -1926,6 +1965,7 @@ async function buildFriendsList(): Promise<ChatRow[]> {
   for (const [mid, info] of contactIndex) {
     // Users / bots / OA use u… mids; skip groups (c…) and rooms (r…).
     if (!mid.startsWith("u")) continue;
+    if (friendMids && !friendMids.has(mid)) continue;
     friends.push({
       mid,
       name: info.name || mid,
@@ -1955,6 +1995,7 @@ async function doListFriends(id: number | string | null, force = false) {
     const cached = await buildFriendsList();
     const stale = force ||
       contactIndex.size === 0 ||
+      !friendMids ||
       Date.now() - contactsAt >= cachePolicy().contactsRefresh;
 
     // Stale-while-revalidate: show disk/memory cache immediately.
@@ -1978,6 +2019,82 @@ async function doListFriends(id: number | string | null, force = false) {
   } catch (e) {
     fail(id, e instanceof Error ? e.message : String(e));
   }
+}
+
+/** The last person found, so adding them needs no second lookup. */
+let foundFriend: {
+  mid: string;
+  by: FriendSearchBy;
+  query: string;
+  info: { name: string; picturePath: string | null; kind: string };
+} | null = null;
+
+async function searchFriend(id: number | string | null, params: Json) {
+  if (!client) {
+    fail(id, "not_logged_in");
+    return;
+  }
+  const by: FriendSearchBy = params.by === "phone" ? "phone" : "id";
+  try {
+    const { query, contact } = await findFriend(
+      client.base,
+      by,
+      String(params.query ?? ""),
+      String(params.countryCode ?? ""),
+    );
+    const mid = contact.mid;
+    const picturePath = contact.picturePath || null;
+    const kind = contactKind(mid, contact, contactIndex.get(mid)?.kind);
+    const name = contactName(contact, mid);
+    foundFriend = { mid, by, query, info: { name, picturePath, kind } };
+    let avatarPath: string | null = null;
+    try {
+      avatarPath = await avatarPathFor(mid, picturePath);
+    } catch { /* no avatar */ }
+    ok(id, {
+      mid,
+      name,
+      statusMessage: contact.statusMessage ?? "",
+      avatarPath,
+      kind,
+      relation: relationOf(contact, myMid()),
+    });
+  } catch (e) {
+    const code = friendErrorCode(e);
+    // Never log who was searched for.
+    console.error(`[friend search] by ${by}: ${code}`);
+    fail(id, code);
+  }
+}
+
+async function addFriend(id: number | string | null, params: Json) {
+  if (!client) {
+    fail(id, "not_logged_in");
+    return;
+  }
+  const found = foundFriend;
+  if (!found || found.mid !== params.mid) {
+    fail(id, "friend_search_again");
+    return;
+  }
+  const { mid, by, query, info } = found;
+  try {
+    await addFoundFriend(client.base, by, mid, query);
+  } catch (e) {
+    const code = friendErrorCode(e);
+    console.error(`[friend add] by ${by}: ${code}`);
+    fail(id, code);
+    return;
+  }
+  contactIndex.set(mid, {
+    ...info,
+    muted: contactIndex.get(mid)?.muted ?? false,
+  });
+  friendMids?.add(mid);
+  await saveDiskContacts();
+  ok(id, { mid });
+  const friends = await buildFriendsList();
+  emitEvent("friends_updated", { friends, count: friends.length });
 }
 
 async function hydrateAvatars(chats: ChatRow[]) {
@@ -2553,10 +2670,12 @@ async function handle(req: Json) {
           break;
         }
         const active = client;
-        const page = await browseChat(active.base, params, mediaDir).catch((e) => {
-          logLibraryFailure(String(params.kind), e);
-          throw e;
-        });
+        const page = await browseChat(active.base, params, mediaDir).catch(
+          (e) => {
+            logLibraryFailure(String(params.kind), e);
+            throw e;
+          },
+        );
         if (active === client) ok(id, page);
         else fail(id, "session_changed");
         break;
@@ -2701,7 +2820,10 @@ async function handle(req: Json) {
             }
           } catch { /* ignore */ }
         };
-        if (kind === "media" || kind === "all") await wipe(mediaDir);
+        if (kind === "media" || kind === "all") {
+          await wipe(mediaDir);
+          await wipe(join(mediaDir, "share"));
+        }
         if (kind === "stickers" || kind === "all") {
           await wipe(stickerDir);
           await wipe(join(cacheDir, "sticons"));
@@ -2720,6 +2842,7 @@ async function handle(req: Json) {
           } catch { /* ignore */ }
           chatCache = null;
           contactIndex.clear();
+          friendMids = null;
           contactsAt = 0;
         }
         if (kind === "messages" || kind === "all") msgCache.clear();
@@ -2730,61 +2853,12 @@ async function handle(req: Json) {
         await doListFriends(id, !!params.force);
         break;
       }
+      case "search_friend": {
+        await searchFriend(id, params);
+        break;
+      }
       case "add_friend": {
-        if (!client) {
-          fail(id, "not_logged_in");
-          break;
-        }
-        const userid = String(params.userid ?? "").replace(/^@/, "");
-        try {
-          const findByUserId = client.base.talk
-            .findContactByUserid as unknown as (
-              args: { userid: string },
-            ) => Promise<{
-              mid?: string;
-              displayName?: string;
-              picturePath?: string;
-              type?: unknown;
-              capableBuddy?: boolean;
-              attributes?: unknown;
-            }>;
-          const contact = await findByUserId({ userid });
-          const mid = contact?.mid;
-          if (!mid) {
-            fail(id, "user_not_found");
-            break;
-          }
-          try {
-            const requestFriend = client.base.talk
-              .tryFriendRequest as unknown as (
-                args: {
-                  mid: string;
-                  method: string;
-                  friendRequestParams: string;
-                },
-              ) => Promise<unknown>;
-            await requestFriend({
-              mid,
-              method: "USERID",
-              friendRequestParams: userid,
-            });
-          } catch {
-            /* already friends / different API shape */
-          }
-          contactIndex.set(String(mid), {
-            name: contact.displayName || userid,
-            picturePath: contact.picturePath ?? null,
-            kind: contactKind(mid, contact, contactIndex.get(mid)?.kind),
-            muted: false,
-          });
-          await saveDiskContacts();
-          ok(id, {
-            mid,
-            displayName: contact.displayName ?? userid,
-          });
-        } catch (e) {
-          fail(id, e instanceof Error ? e.message : String(e));
-        }
+        await addFriend(id, params);
         break;
       }
       case "mute_chat": {

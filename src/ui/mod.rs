@@ -1,3 +1,5 @@
+mod add_friend;
+mod avatar_loader;
 mod call_window;
 mod calls;
 mod chat_library;
@@ -1309,10 +1311,22 @@ async fn request_payload(
     method: &str,
     query: serde_json::Value,
 ) -> Option<serde_json::Value> {
-    let id = state.sidecar.request(method, Some(query)).ok()?;
+    request_result(state, method, query).await.ok()
+}
+
+/// Like `request_payload`, with the sidecar's error when it fails.
+async fn request_result(
+    state: &AppState,
+    method: &str,
+    query: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let id = state
+        .sidecar
+        .request(method, Some(query))
+        .map_err(|e| e.to_string())?;
     let (tx, rx) = async_channel::bounded(1);
     state.pending.borrow_mut().insert(id, Pending::Payload(tx));
-    rx.recv().await.ok().flatten()
+    rx.recv().await.unwrap_or_else(|e| Err(e.to_string()))
 }
 
 fn open_uri(url: &str) {
@@ -1545,7 +1559,9 @@ fn wire_actions(state: &AppState) {
         tracing::warn!(
             "row lookup stale: y={y:.0} drawn idx={idx} chat={} gtk idx={}",
             &chat.mid[..chat.mid.len().min(8)],
-            gtk_row.map(|r| r.index().to_string()).unwrap_or_else(|| "-".into())
+            gtk_row
+                .map(|r| r.index().to_string())
+                .unwrap_or_else(|| "-".into())
         );
         // Lay the list out again so GTK's record matches the screen.
         list.queue_allocate();
@@ -1722,7 +1738,7 @@ fn open_friends_popup(state: &AppState) {
     if let Some(ui) = state.friends_ui.borrow().as_ref() {
         // Re-present only if the window is still alive.
         if ui.window.is_visible() || ui.window.is_mapped() {
-            if ui.friends.borrow().is_empty() {
+            if ui.is_empty() {
                 friends::set_friends_loading(ui);
             }
             ui.window.present();
@@ -1737,11 +1753,6 @@ fn open_friends_popup(state: &AppState) {
     let ui = friends::open_friends(
         &state.window,
         friends::FriendsDeps {
-            sidecar: state.sidecar.clone(),
-            toast: {
-                let s2 = state.clone();
-                Rc::new(move |msg: &str| toast(&s2, msg))
-            },
             on_open: {
                 let s2 = state.clone();
                 Rc::new(move |friend: ChatInfo| {
@@ -1756,9 +1767,9 @@ fn open_friends_popup(state: &AppState) {
                     open_chat(&s2, &chat);
                 })
             },
-            request_list: {
+            on_add: {
                 let s2 = state.clone();
-                Rc::new(move || request_friends_list(&s2))
+                Rc::new(move |parent: &gtk::Window| add_friend::open(&s2, parent))
             },
         },
     );
@@ -1777,7 +1788,7 @@ fn request_friends_list(state: &AppState) {
         .friends_ui
         .borrow()
         .as_ref()
-        .map(|ui| ui.friends.borrow().is_empty())
+        .map(|ui| ui.is_empty())
         .unwrap_or(true);
     if show_loading && let Some(ui) = state.friends_ui.borrow().as_ref() {
         friends::set_friends_loading(ui);
@@ -1788,7 +1799,7 @@ fn request_friends_list(state: &AppState) {
         }
         Err(e) => toast(
             state,
-            &crate::i18n::tf("friend_failed", &[("error", &e.to_string())]),
+            &format!("{}: {e}", crate::i18n::t("friends_load_failed")),
         ),
     }
 }

@@ -1,11 +1,10 @@
+use super::avatar_loader::AvatarLoader;
 use crate::i18n;
 use crate::protocol::ChatInfo;
-use crate::sidecar::Sidecar;
 use gtk::gdk;
 use gtk::glib;
 use gtk::prelude::*;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 pub struct FriendsUi {
@@ -14,18 +13,25 @@ pub struct FriendsUi {
     pub stack: gtk::Stack,
     pub empty: gtk::Label,
     pub search: gtk::SearchEntry,
-    pub avatars: Rc<RefCell<HashMap<String, gtk::Picture>>>,
-    pub friends: Rc<RefCell<Vec<ChatInfo>>>,
-    /// Parallel to list rows: None = section header, Some(mid) = friend.
-    pub row_mids: Rc<RefCell<Vec<Option<String>>>>,
+    rows: Rc<RefCell<Vec<FriendRow>>>,
+    avatars: Rc<AvatarLoader>,
+}
+
+/// One list row, in list order.
+struct FriendRow {
+    row: gtk::ListBoxRow,
+    /// None = section header.
+    friend: Option<ChatInfo>,
+    /// Lowercase name and mid, for the search box.
+    key: String,
 }
 
 pub struct FriendsDeps {
-    pub sidecar: Rc<Sidecar>,
-    pub toast: Rc<dyn Fn(&str)>,
     pub on_open: Rc<dyn Fn(ChatInfo)>,
-    pub request_list: Rc<dyn Fn()>,
+    pub on_add: Rc<dyn Fn(&gtk::Window)>,
 }
+
+const AVATAR_SIZE: i32 = 40;
 
 const THAI_CONSONANTS: &str = "กขฃคฅฆงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรลวศษสหฬอฮ";
 
@@ -52,7 +58,7 @@ pub fn open_friends(parent: &impl IsA<gtk::Window>, deps: FriendsDeps) -> Friend
         .orientation(gtk::Orientation::Vertical)
         .spacing(0)
         .build();
-    root.append(&header);
+    window.set_titlebar(Some(&header));
 
     let search = gtk::SearchEntry::builder()
         .placeholder_text(i18n::t("friends_search"))
@@ -104,54 +110,27 @@ pub fn open_friends(parent: &impl IsA<gtk::Window>, deps: FriendsDeps) -> Friend
 
     let add_box = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(8)
-        .margin_start(16)
-        .margin_end(16)
-        .margin_top(12)
-        .margin_bottom(16)
         .css_classes(["line-friend-add"])
         .build();
-    add_box.append(
-        &gtk::Label::builder()
-            .label(i18n::t("add_friend"))
-            .xalign(0.0)
-            .css_classes(["heading"])
-            .build(),
-    );
-    let add_row = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(8)
-        .build();
-    let id_entry = gtk::Entry::builder()
-        .placeholder_text(i18n::t("line_id"))
-        .hexpand(true)
-        .build();
     let add_btn = gtk::Button::builder()
-        .label(i18n::t("add"))
-        .css_classes(["suggested-action"])
+        .child(
+            &libadwaita::ButtonContent::builder()
+                .icon_name("contact-new-symbolic")
+                .label(i18n::t("add_friend"))
+                .build(),
+        )
+        .halign(gtk::Align::Center)
+        .margin_top(8)
+        .margin_bottom(12)
+        .css_classes(["pill", "suggested-action"])
         .build();
-    add_row.append(&id_entry);
-    add_row.append(&add_btn);
-    add_box.append(&add_row);
-
+    add_box.append(&add_btn);
     {
-        let sidecar = deps.sidecar.clone();
-        let toast = deps.toast.clone();
-        let id_entry2 = id_entry.clone();
-        let request_list = deps.request_list.clone();
+        let on_add = deps.on_add.clone();
+        let window2 = window.downgrade();
         add_btn.connect_clicked(move |_| {
-            let userid = id_entry2.text().trim().to_string();
-            if userid.is_empty() {
-                toast(&i18n::t("enter_line_id"));
-                return;
-            }
-            match sidecar.add_friend(&userid) {
-                Ok(_) => {
-                    toast(&i18n::t("friend_ok"));
-                    id_entry2.set_text("");
-                    request_list();
-                }
-                Err(e) => toast(&i18n::tf("friend_failed", &[("error", &e.to_string())])),
+            if let Some(window) = window2.upgrade() {
+                on_add(&window);
             }
         });
     }
@@ -177,34 +156,29 @@ pub fn open_friends(parent: &impl IsA<gtk::Window>, deps: FriendsDeps) -> Friend
         window.add_controller(esc);
     }
 
-    let friends = Rc::new(RefCell::new(Vec::<ChatInfo>::new()));
-    let avatars = Rc::new(RefCell::new(HashMap::<String, gtk::Picture>::new()));
-    let row_mids = Rc::new(RefCell::new(Vec::<Option<String>>::new()));
+    let avatars = AvatarLoader::start(AVATAR_SIZE * 2);
+    let rows = Rc::new(RefCell::new(Vec::<FriendRow>::new()));
 
     {
-        let list2 = list.clone();
-        let friends2 = friends.clone();
-        let row_mids2 = row_mids.clone();
+        let rows2 = rows.clone();
         search.connect_search_changed(move |entry| {
-            filter_friend_rows_inner(&list2, &friends2, &row_mids2, &entry.text());
+            filter_friend_rows(&rows2.borrow(), &entry.text());
         });
     }
 
     {
         let on_open = deps.on_open.clone();
-        let friends2 = friends.clone();
-        let row_mids2 = row_mids.clone();
-        let window2 = window.clone();
+        let rows2 = rows.clone();
+        let window2 = window.downgrade();
         list.connect_row_activated(move |_, row| {
-            let idx = row.index();
-            if idx < 0 {
-                return;
-            }
-            let mid = row_mids2.borrow().get(idx as usize).and_then(|m| m.clone());
-            let Some(mid) = mid else { return };
-            if let Some(friend) = friends2.borrow().iter().find(|f| f.mid == mid).cloned() {
+            let friend = usize::try_from(row.index())
+                .ok()
+                .and_then(|i| rows2.borrow().get(i).and_then(|r| r.friend.clone()));
+            if let Some(friend) = friend {
                 on_open(friend);
-                window2.close();
+                if let Some(window) = window2.upgrade() {
+                    window.close();
+                }
             }
         });
     }
@@ -217,38 +191,59 @@ pub fn open_friends(parent: &impl IsA<gtk::Window>, deps: FriendsDeps) -> Friend
         stack,
         empty,
         search,
+        rows,
         avatars,
-        friends,
-        row_mids,
+    }
+}
+
+impl FriendsUi {
+    pub fn is_empty(&self) -> bool {
+        self.rows.borrow().is_empty()
+    }
+
+    /// A friend's picture was downloaded or changed.
+    pub fn avatar_ready(&self, mid: &str, path: &str) {
+        for friend in self
+            .rows
+            .borrow_mut()
+            .iter_mut()
+            .filter_map(|r| r.friend.as_mut())
+            .filter(|f| f.mid == mid)
+        {
+            friend.avatar_path = Some(path.to_string());
+        }
+        self.avatars.reload(mid, path);
     }
 }
 
 pub fn apply_friends(ui: &FriendsUi, mut friends: Vec<ChatInfo>) {
-    friends.sort_by(|a, b| {
-        friend_sort_key(&a.name)
-            .cmp(&friend_sort_key(&b.name))
-            .then_with(|| {
-                a.name
-                    .to_lowercase()
-                    .cmp(&b.name.to_lowercase())
-                    .then_with(|| a.mid.cmp(&b.mid))
-            })
-    });
-    *ui.friends.borrow_mut() = friends.clone();
-    ui.avatars.borrow_mut().clear();
-    ui.row_mids.borrow_mut().clear();
-    while let Some(row) = ui.list.row_at_index(0) {
-        ui.list.remove(&row);
-    }
+    friends.sort_by_cached_key(|f| (friend_sort_key(&f.name), f.mid.clone()));
 
     if friends.is_empty() {
+        clear_rows(ui);
         ui.stack.set_visible_child_name("empty");
         return;
     }
     ui.stack.set_visible_child_name("list");
+    // The refresh after the cached list usually brings the same friends.
+    let same = {
+        let rows = ui.rows.borrow();
+        let shown: Vec<_> = rows.iter().filter_map(|r| r.friend.as_ref()).collect();
+        shown.len() == friends.len()
+            && shown.iter().zip(&friends).all(|(a, b)| {
+                a.mid == b.mid
+                    && a.name == b.name
+                    && a.kind == b.kind
+                    && a.avatar_path == b.avatar_path
+            })
+    };
+    if same {
+        return;
+    }
+    clear_rows(ui);
 
     let mut last_bucket: Option<String> = None;
-    for friend in &friends {
+    for friend in friends {
         let bucket = letter_bucket(&friend.name);
         if last_bucket.as_deref() != Some(bucket.as_str()) {
             append_section_header(ui, &bucket);
@@ -257,7 +252,13 @@ pub fn apply_friends(ui: &FriendsUi, mut friends: Vec<ChatInfo>) {
         append_friend_row(ui, friend);
     }
 
-    filter_friend_rows(ui);
+    filter_friend_rows(&ui.rows.borrow(), &ui.search.text());
+}
+
+fn clear_rows(ui: &FriendsUi) {
+    ui.avatars.detach_all();
+    ui.rows.borrow_mut().clear();
+    ui.list.remove_all();
 }
 
 fn append_section_header(ui: &FriendsUi, letter: &str) {
@@ -273,10 +274,14 @@ fn append_section_header(ui: &FriendsUi, letter: &str) {
         .build();
     row.set_child(Some(&label));
     ui.list.append(&row);
-    ui.row_mids.borrow_mut().push(None);
+    ui.rows.borrow_mut().push(FriendRow {
+        row,
+        friend: None,
+        key: String::new(),
+    });
 }
 
-fn append_friend_row(ui: &FriendsUi, friend: &ChatInfo) {
+fn append_friend_row(ui: &FriendsUi, friend: ChatInfo) {
     let row = gtk::ListBoxRow::builder()
         .css_classes(["line-friend-row"])
         .build();
@@ -289,27 +294,9 @@ fn append_friend_row(ui: &FriendsUi, friend: &ChatInfo) {
         .margin_bottom(8)
         .build();
 
-    let avatar_frame = gtk::Box::builder()
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .css_classes(["line-avatar-frame", "line-avatar-sm"])
-        .build();
-    let avatar = gtk::Picture::builder()
-        .content_fit(gtk::ContentFit::Cover)
-        .width_request(40)
-        .height_request(40)
-        .css_classes(["line-avatar", "line-avatar-sm"])
-        .build();
-    if let Some(path) = friend.avatar_path.as_deref()
-        && std::path::Path::new(path).exists()
-        && crate::sticker_anim::safe_image_info(path).is_some()
-        && let Ok(pixbuf) = gdk_pixbuf::Pixbuf::from_file_at_scale(path, 80, 80, true)
-    {
-        let tex = gtk::gdk::Texture::for_pixbuf(&pixbuf);
-        avatar.set_paintable(Some(&tex));
-    }
-    avatar_frame.append(&avatar);
-    ui.avatars.borrow_mut().insert(friend.mid.clone(), avatar);
+    let avatar = libadwaita::Avatar::new(AVATAR_SIZE, Some(&friend.name), true);
+    ui.avatars
+        .attach(&friend.mid, friend.avatar_path.as_deref(), &avatar);
 
     let text = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -338,61 +325,32 @@ fn append_friend_row(ui: &FriendsUi, friend: &ChatInfo) {
             .build(),
     );
 
-    box_.append(&avatar_frame);
+    box_.append(&avatar);
     box_.append(&text);
     row.set_child(Some(&box_));
     ui.list.append(&row);
-    ui.row_mids.borrow_mut().push(Some(friend.mid.clone()));
+    ui.rows.borrow_mut().push(FriendRow {
+        row,
+        key: format!("{}\n{}", friend.name, friend.mid).to_lowercase(),
+        friend: Some(friend),
+    });
 }
 
-fn filter_friend_rows(ui: &FriendsUi) {
-    filter_friend_rows_inner(&ui.list, &ui.friends, &ui.row_mids, &ui.search.text());
-}
-
-fn filter_friend_rows_inner(
-    list: &gtk::ListBox,
-    friends: &Rc<RefCell<Vec<ChatInfo>>>,
-    row_mids: &Rc<RefCell<Vec<Option<String>>>>,
-    query: &str,
-) {
-    let q = query.to_lowercase();
-    let mids = row_mids.borrow();
-    let friends = friends.borrow();
-
-    // First pass: visibility of friend rows.
-    let mut visible_friend = vec![false; mids.len()];
-    for (i, mid) in mids.iter().enumerate() {
-        let Some(mid) = mid else { continue };
-        let show = q.is_empty()
-            || friends.iter().any(|f| {
-                f.mid == *mid
-                    && (f.name.to_lowercase().contains(&q) || f.mid.to_lowercase().contains(&q))
-            });
-        visible_friend[i] = show;
-        if let Some(row) = list.row_at_index(i as i32) {
-            row.set_visible(show);
-        }
-    }
-
-    // Second pass: show a section header if any following friends (until next header) match.
-    let mut i = 0;
-    while i < mids.len() {
-        if mids[i].is_some() {
-            i += 1;
+/// Show matching friends, and the section headers that still have any.
+fn filter_friend_rows(rows: &[FriendRow], query: &str) {
+    let query = query.trim().to_lowercase();
+    let mut header: Option<&FriendRow> = None;
+    for entry in rows {
+        if entry.friend.is_none() {
+            entry.row.set_visible(query.is_empty());
+            header = Some(entry);
             continue;
         }
-        let mut any = false;
-        let mut j = i + 1;
-        while j < mids.len() && mids[j].is_some() {
-            if visible_friend[j] {
-                any = true;
-            }
-            j += 1;
+        let show = query.is_empty() || entry.key.contains(&query);
+        entry.row.set_visible(show);
+        if show && let Some(header) = header.take() {
+            header.row.set_visible(true);
         }
-        if let Some(row) = list.row_at_index(i as i32) {
-            row.set_visible(q.is_empty() || any);
-        }
-        i = j;
     }
 }
 

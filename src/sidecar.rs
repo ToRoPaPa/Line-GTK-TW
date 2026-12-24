@@ -499,10 +499,6 @@ impl Sidecar {
         self.request("list_friends", Some(json!({ "force": false })))
     }
 
-    pub fn add_friend(&self, userid: &str) -> Result<u64> {
-        self.request("add_friend", Some(json!({ "userid": userid })))
-    }
-
     pub fn logout(&self) -> Result<u64> {
         self.request("logout", None)
     }

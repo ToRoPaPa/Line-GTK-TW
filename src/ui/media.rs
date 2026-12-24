@@ -642,7 +642,9 @@ pub(super) fn append_gpu_video_viewer(body: &gtk::Box, path: &str) {
     stream.connect_error_notify(move |stream| {
         let Some(err) = stream.error() else { return };
         tracing::warn!("video playback failed for {path_owned}: {err}");
-        let Some(body) = body_weak.upgrade() else { return };
+        let Some(body) = body_weak.upgrade() else {
+            return;
+        };
         body.remove(&offload);
         let column = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -652,10 +654,7 @@ pub(super) fn append_gpu_video_viewer(body: &gtk::Box, path: &str) {
             .vexpand(true)
             .build();
         let label = gtk::Label::builder()
-            .label(
-                crate::i18n::t("media_video_play_failed")
-                    .replace("{error}", err.message()),
-            )
+            .label(crate::i18n::t("media_video_play_failed").replace("{error}", err.message()))
             .wrap(true)
             .justify(gtk::Justification::Center)
             .css_classes(["dim-label"])
@@ -1705,7 +1704,13 @@ pub(super) fn copy_into_media_cache(
         .and_then(|s| s.to_str())
         .unwrap_or("file.bin")
         .chars()
-        .map(|c| if c == '/' || c == '\\' || c.is_control() { '_' } else { c })
+        .map(|c| {
+            if c == '/' || c == '\\' || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect::<String>();
     let name = format!(
         "out-{}-{}",
@@ -2174,8 +2179,9 @@ fn share_media_picker(state: &AppState, path: &str, suggest_name: &str) {
         .filter(|c| !c.mid.is_empty())
         .cloned()
         .collect();
-    chats.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
+    chats.sort_by_key(|c| std::cmp::Reverse(c.last_activity));
     let names: Rc<Vec<String>> = Rc::new(chats.iter().map(|c| c.name.to_lowercase()).collect());
+    let avatars = avatar_loader::AvatarLoader::start(64);
     for chat in &chats {
         let row_box = gtk::Box::builder()
             .spacing(10)
@@ -2183,14 +2189,7 @@ fn share_media_picker(state: &AppState, path: &str, suggest_name: &str) {
             .margin_bottom(4)
             .build();
         let avatar = libadwaita::Avatar::new(32, Some(&chat.name), true);
-        if let Some(texture) = chat
-            .avatar_path
-            .as_deref()
-            .filter(|p| std::path::Path::new(p).exists())
-            .and_then(|p| gdk::Texture::from_filename(p).ok())
-        {
-            avatar.set_custom_image(Some(&texture));
-        }
+        avatars.attach(&chat.mid, chat.avatar_path.as_deref(), &avatar);
         let label = gtk::Label::builder()
             .label(&chat.name)
             .xalign(0.0)
@@ -2199,7 +2198,10 @@ fn share_media_picker(state: &AppState, path: &str, suggest_name: &str) {
             .build();
         row_box.append(&avatar);
         row_box.append(&label);
-        let row = gtk::ListBoxRow::builder().child(&row_box).activatable(true).build();
+        let row = gtk::ListBoxRow::builder()
+            .child(&row_box)
+            .activatable(true)
+            .build();
         list.append(&row);
     }
 
@@ -2235,6 +2237,10 @@ fn share_media_picker(state: &AppState, path: &str, suggest_name: &str) {
             );
         });
     }
+    let avatars = RefCell::new(Some(avatars));
+    dialog.connect_closed(move |_| {
+        avatars.borrow_mut().take();
+    });
     dialog.present(Some(&state.window));
     search.grab_focus();
 }
