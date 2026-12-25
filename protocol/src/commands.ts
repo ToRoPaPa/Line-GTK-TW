@@ -603,7 +603,7 @@ export function createCommandService(runtime: CommandRuntime) {
       // A message sent or pushed while this fetch is on the wire bumps the
       // generation; the list we get back then predates it and must not be
       // cached, or reopening the chat would hide that message.
-      const generation = msgCache.generation(chatMid);
+      let generation = msgCache.generation(chatMid);
 
       try {
         let out: Json[] = [];
@@ -626,7 +626,9 @@ export function createCommandService(runtime: CommandRuntime) {
 
         if (usedBoxes || !out.length) {
           let cursor = boxCursor.get(chatMid);
-          if (!cursor) {
+          // After a reconnect the known position may be older than what was
+          // missed meanwhile, and history is read backwards from it.
+          if (!cursor || force) {
             const boxes = await client!.base.talk.getMessageBoxes({
               messageBoxListRequest: {},
             });
@@ -635,6 +637,9 @@ export function createCommandService(runtime: CommandRuntime) {
               storeBoxCursor(mid, box.lastDeliveredMessageId);
             }
             cursor = boxCursor.get(chatMid);
+            // Finding a newer message counts as a change, but the history
+            // requested below does include it.
+            generation = msgCache.generation(chatMid);
           }
           if (!cursor) {
             msgCache.set(chatMid, { at: Date.now(), messages: [] });

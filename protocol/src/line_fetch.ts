@@ -62,9 +62,12 @@ export async function lineFetch(
   const used = current();
   const ac = new AbortController();
   inflight.add(ac);
-  const signal = init?.signal
-    ? AbortSignal.any([init.signal, ac.signal])
-    : ac.signal;
+  // linejs hands over a finished Request with its timeout or abort signal
+  // inside. The `signal` below replaces that one, so it has to be merged in:
+  // without it a push connection on a dead link could never be closed.
+  const outer = init?.signal ??
+    (input instanceof Request ? input.signal : null);
+  const signal = outer ? AbortSignal.any([outer, ac.signal]) : ac.signal;
   let res: Response;
   try {
     res = await fetch(input, { ...init, signal, client: used } as RequestInit);

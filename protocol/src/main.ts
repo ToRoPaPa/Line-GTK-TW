@@ -387,6 +387,7 @@ const listener = createListener({
       emitEvent("resynced");
     }, 1500);
   },
+  resetConnections: () => resetLineConnections(),
   emitEvent,
 });
 
@@ -464,6 +465,11 @@ function storeBoxCursor(
     const prev = boxCursor.get(mid);
     if (prev && BigInt(prev.deliveredTime) > BigInt(next.deliveredTime)) return;
     boxCursor.set(mid, next);
+    // There are messages after the ones we cached (perhaps missed while push
+    // was down), so opening this chat must fetch its history again.
+    if (prev && BigInt(prev.messageId) !== BigInt(next.messageId)) {
+      msgCache.delete(mid);
+    }
   } catch (e) {
     console.error("[boxCursor]", mid, e);
   }

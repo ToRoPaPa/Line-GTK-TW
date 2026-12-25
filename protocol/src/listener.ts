@@ -40,6 +40,8 @@ export type ListenerRuntime = {
   onReconnected: () => void;
   /** Adds sender name / avatar for group messages. */
   decorateMessages: (messages: Json[]) => Promise<Json[]>;
+  /** Stop using the pooled connections; the next request opens new ones. */
+  resetConnections: () => void;
   emitEvent: (event: string, payload?: Json) => void;
 };
 
@@ -50,6 +52,8 @@ const BACKOFF_MAX_MS = 5 * 60_000;
 const HEALTHY_AFTER_MS = 2 * 60_000;
 /** No ping or operation for this long: the push connection is dead. */
 const SILENT_RECONNECT_MS = 150_000;
+/** linejs's push loop can take this long to notice that it was stopped. */
+const LOOP_END_WAIT_MS = 8_000;
 
 export function createListener(runtime: ListenerRuntime) {
   const {
@@ -73,6 +77,8 @@ export function createListener(runtime: ListenerRuntime) {
   /** Last sign of life on the push connection: a ping or an operation. */
   let lastAlive = 0;
   let pingedSinceOpen = false;
+  /** One reported push error per connection attempt is enough for the log. */
+  let errorLogged = false;
 
   // linejs only reports a push connection that fails. One that goes quiet
   // (half-open after sleep, or closed by an overlapping reconnect) leaves the
@@ -85,6 +91,8 @@ export function createListener(runtime: ListenerRuntime) {
     console.error(
       `[listen] push silent for ${Math.round(quiet / 1000)} s — reconnecting`,
     );
+    // The connection it shares with other requests is most likely dead too.
+    runtime.resetConnections();
     scheduleRestart(1_000);
   }, 30_000);
 
@@ -219,8 +227,16 @@ export function createListener(runtime: ListenerRuntime) {
     // linejs ends its push loop for good when re-initialising the connection
     // fails (e.g. network down after sleep). It only reports that via a log
     // event, so watch for it and restart the loop ourselves.
-    client.base.on("log", (entry: { type?: string }) => {
+    client.base.on("log", (entry: { type?: string; data?: unknown }) => {
       if (client !== runtime.getClient() || stopped) return;
+      if (entry?.type?.startsWith("LegyPusherError") && !errorLogged) {
+        errorLogged = true;
+        const error = (entry.data as { error?: unknown } | undefined)?.error;
+        console.error(
+          "[listen] push error:",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
       if (entry?.type === "LegyPusherError_cannot_init") {
         console.error("[listen] push init failed — listener is down");
         scheduleRestart();
@@ -240,6 +256,7 @@ export function createListener(runtime: ListenerRuntime) {
     startedAt = Date.now();
     lastAlive = startedAt;
     pingedSinceOpen = false;
+    errorLogged = false;
     runtime.setListening(true);
     client.listen({ talk: true, square: false, signal: abort.signal });
     emitEvent("listening");
@@ -271,12 +288,25 @@ export function createListener(runtime: ListenerRuntime) {
     }
     emitEvent("listen_down", { retryInMs: wait });
     console.error(`[listen] reconnecting in ${Math.round(wait / 1000)} s`);
-    restartTimer = setTimeout(() => {
+    const reopenAt = Date.now() + wait;
+    const reopen = () => {
       restartTimer = null;
       const client = runtime.getClient();
       if (!client || stopped) return;
+      // While the previous push loop is still ending, linejs ignores a new
+      // `listen` without a word and no messages arrive. Wait for it.
+      const poll = client.base.poll;
+      if (poll.islisten) {
+        if (Date.now() - reopenAt < LOOP_END_WAIT_MS) {
+          restartTimer = setTimeout(reopen, 250);
+          return;
+        }
+        console.error("[listen] old push loop did not end; starting anew");
+        poll.islisten = false;
+      }
       openPush(client);
-    }, wait);
+    };
+    restartTimer = setTimeout(reopen, wait);
   }
 
   function startListen() {
