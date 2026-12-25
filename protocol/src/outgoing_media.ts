@@ -35,7 +35,6 @@ export type OutgoingMediaRuntime = {
   normType: (value: unknown) => string;
   getCachedMessages: (chatMid: string) => Json[] | undefined;
   invalidateMessages: (chatMid: string) => void;
-  invalidateChats: () => void;
   sentMessagePayload: (
     sent:
       | { id?: unknown; createdTime?: unknown; contentType?: unknown }
@@ -69,7 +68,6 @@ export function createOutgoingMedia(runtime: OutgoingMediaRuntime) {
     normType,
     getCachedMessages,
     invalidateMessages,
-    invalidateChats,
     sentMessagePayload,
     touchChatPreviewFromMessage,
     emitEvent,
@@ -709,7 +707,6 @@ export function createOutgoingMedia(runtime: OutgoingMediaRuntime) {
       }
 
       invalidateMessages(chatMid);
-      invalidateChats();
       const ct = mediaContentType(oType);
       const messageId = String(sent?.id ?? Date.now());
       report(0.96, "Caching…");

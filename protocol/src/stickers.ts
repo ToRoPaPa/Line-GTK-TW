@@ -23,7 +23,6 @@ export type StickerRuntime = {
     text: string,
   ) => Json;
   invalidateMessages: (chatMid: string) => void;
-  invalidateChats: () => void;
   touchChatPreviewFromMessage: (message: Json) => void;
   ok: (id: number | string | null, result?: unknown) => void;
   fail: (id: number | string | null, error: string) => void;
@@ -39,7 +38,6 @@ export function createStickerService(runtime: StickerRuntime) {
     existingImage,
     sentMessagePayload,
     invalidateMessages,
-    invalidateChats,
     touchChatPreviewFromMessage,
     ok,
     fail,
@@ -453,7 +451,6 @@ export function createStickerService(runtime: StickerRuntime) {
     rememberSticker(stickerId, packageId, stkVer);
     const imagePath = await ensureStickerImage(stickerId);
     invalidateMessages(chatMid);
-    invalidateChats();
     const message = {
       ...sentMessagePayload(sent, chatMid, "[Sticker]"),
       contentType: "STICKER",

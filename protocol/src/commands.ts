@@ -43,7 +43,7 @@ export type CommandRuntime = {
   isListening: () => boolean;
   setAuthDead: (dead: boolean) => void;
   getChatCache: () => ChatCache | null;
-  setChatCache: (cache: ChatCache | null) => void;
+  setChatCache: (cache: ChatCache) => void;
   msgCache: MessageCache;
   contactIndex: Map<string, ContactInfo>;
   boxCursor: Map<string, BoxCursor>;
@@ -891,7 +891,6 @@ export function createCommandService(runtime: CommandRuntime) {
               )
             );
           msgCache.delete(chatMid);
-          runtime.setChatCache(null);
           storeBoxCursor(chatMid, {
             messageId: message.id,
             deliveredTime: message.createdTime,
@@ -921,7 +920,6 @@ export function createCommandService(runtime: CommandRuntime) {
       mentions,
     }]);
     msgCache.delete(chatMid);
-    runtime.setChatCache(null);
     // Later history fetches read up to this cursor; without it they miss the
     // message we just sent until the push echo or a chat list refresh.
     storeBoxCursor(chatMid, {

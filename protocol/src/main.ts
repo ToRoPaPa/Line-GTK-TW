@@ -266,9 +266,6 @@ const stickers = createStickerService({
   existingImage,
   sentMessagePayload,
   invalidateMessages: (chatMid) => msgCache.delete(chatMid),
-  invalidateChats: () => {
-    chatCache = null;
-  },
   touchChatPreviewFromMessage,
   ok,
   fail,
@@ -293,9 +290,6 @@ const outgoingMedia = createOutgoingMedia({
   normType,
   getCachedMessages: (chatMid) => msgCache.get(chatMid)?.messages,
   invalidateMessages: (chatMid) => msgCache.delete(chatMid),
-  invalidateChats: () => {
-    chatCache = null;
-  },
   sentMessagePayload,
   touchChatPreviewFromMessage,
   emitEvent,
@@ -2186,9 +2180,8 @@ async function upsertChatFromMessage(message: Json) {
   if (!peer) return;
   const preview = previewLine(message);
   const activity = Number(message.createdTime ?? 0);
-  if (!chatCache) chatCache = { at: Date.now(), chats: [] };
 
-  let row = chatCache.chats.find((x) => x.mid === peer);
+  let row = chatCache?.chats.find((x) => x.mid === peer);
   let created = false;
   if (!row) {
     const info = await resolveContactInfo(peer);
@@ -2214,12 +2207,16 @@ async function upsertChatFromMessage(message: Json) {
     }
   }
 
-  chatCache.chats = [row, ...chatCache.chats.filter((c) => c.mid !== peer)];
-  chatCache.at = Date.now();
-  try {
-    await atomicWriteJson(chatCachePath, chatCache);
-  } catch (error) {
-    console.error("[chat-message-cache]", peer, error);
+  // Before the list is loaded there is nothing to add to. Starting one with
+  // only this chat replaced the saved list of every chat with a single row.
+  if (chatCache) {
+    chatCache.chats = [row, ...chatCache.chats.filter((c) => c.mid !== peer)];
+    chatCache.at = Date.now();
+    try {
+      await atomicWriteJson(chatCachePath, chatCache);
+    } catch (error) {
+      console.error("[chat-message-cache]", peer, error);
+    }
   }
 
   emitEvent("chat_upsert", { chat: row, created });
