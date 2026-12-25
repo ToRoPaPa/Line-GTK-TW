@@ -1804,12 +1804,42 @@ fn request_friends_list(state: &AppState) {
     }
 }
 
+/// Opening a chat ends the chat list search. A forgotten search text kept
+/// hiding the other chats, while the filter buttons still counted their
+/// unread messages.
+fn clear_chat_search(state: &AppState) {
+    let mut cleared = false;
+    for entry in [&state.search_entry, &state.compact_search_entry] {
+        if !entry.text().is_empty() {
+            entry.set_text("");
+            cleared = true;
+        }
+    }
+    if !cleared {
+        return;
+    }
+    // Do not wait for the entry's own delayed signal.
+    filter_chats(state, "");
+    // All the rows are back: once they are laid out, show the open one.
+    // Layout follows the first tick, so the second one sees it finished.
+    let s = state.clone();
+    let laid_out = std::cell::Cell::new(false);
+    state.chat_list.add_tick_callback(move |_, _| {
+        if !laid_out.replace(true) {
+            return glib::ControlFlow::Continue;
+        }
+        select_sidebar_chat(&s, s.current_chat.borrow().as_deref());
+        glib::ControlFlow::Break
+    });
+}
+
 fn open_chat(state: &AppState, chat: &ChatInfo) {
     if !*state.session_ready.borrow() {
         toast(state, &crate::i18n::t("still_restoring"));
         return;
     }
 
+    clear_chat_search(state);
     let already_open = state.current_chat.borrow().as_deref() == Some(chat.mid.as_str());
     if already_open {
         // Tap again while already open: mark read without reloading the thread.
